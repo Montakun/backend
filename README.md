@@ -24,6 +24,37 @@ Thử http://localhost:4000/api/health và http://localhost:4000/api/prompts. M�
 
 Muốn đổi cấu hình thì chép `.env.example` thành `.env`.
 
+## Chạy bằng Docker (Postgres thật)
+
+Cần Docker (Desktop hoặc Engine có Compose v2). Không cần `.env`, không cần tài khoản:
+
+```bash
+docker compose up --build
+```
+
+`compose.yaml` dựng hai service:
+
+- `db`: `postgres:17-alpine`, dữ liệu ở volume `pgdata`, không mở cổng ra máy.
+- `backend`: image từ `Dockerfile` (Node 24 alpine, chạy bằng user `node`, chỉ có dependency production), cổng `4000` chỉ trên `127.0.0.1` (đổi bằng `BACKEND_PORT=4100 docker compose up`). Khi khởi động, server chạy `supabase/bootstrap.sql` + migration chưa chạy (`DB_MIGRATE=1`) rồi thêm seed nếu chưa có (`SEED=1`), sau đó mới nhận request. File upload nằm ở volume `uploads`.
+
+Thử nhanh:
+
+```bash
+curl http://localhost:4000/api/health
+```
+
+```bash
+CRON_SECRET=<giá trị CRON_SECRET trong compose.yaml> scripts/smoke.sh
+```
+
+`scripts/smoke.sh` (cần `curl` và `jq`) kiểm tra health (phải là Postgres), feed, tìm kiếm, đăng nhập dev + like, cron từ chối request không có token, rồi gọi cron hai lần (lần hai không được tạo thêm gì). Image chạy `NODE_ENV=production` nên cron luôn cần `CRON_SECRET`.
+
+- **Chỉ để demo.** Compose bật `AUTH_MODE=dev` + `ALLOW_DEV_AUTH=1`: ai mở được cổng 4000 là đăng nhập được thành bất kỳ người dùng seed nào, kể cả `admin`. Vì vậy cổng chỉ mở trên loopback; đừng đổi thành `0.0.0.0` hay mở ra internet.
+- `SESSION_SECRET` và `CRON_SECRET` trong compose là giá trị mẫu. Muốn đổi thì đặt trong shell hoặc file `.env` cạnh `compose.yaml` (đã nằm trong `.gitignore`).
+- Image chạy `NODE_ENV=production`, nên cookie đăng nhập có cờ `Secure`: trình duyệt chấp nhận trên `http://localhost`, nhưng mở bằng IP LAN qua http thì sẽ không đăng nhập được.
+- Xoá sạch dữ liệu: `docker compose down -v`.
+- Image dùng riêng: `docker build -t montaku-backend .`, rồi `docker run -p 4000:4000 -e DATABASE_URL=... -e DB_MIGRATE=1 ...`. Không đặt `DATABASE_URL` thì image chạy PGlite trong bộ nhớ. Bản phát hành có sẵn ở `ghcr.io/montakun/backend:<tag>` và `:latest`.
+
 ## Lệnh
 
 | Lệnh               | Việc                                                                                                           |
@@ -52,7 +83,7 @@ Muốn đổi cấu hình thì chép `.env.example` thành `.env`.
 
 ## Đăng nhập (`AUTH_MODE`)
 
-- `dev` (mặc định khi `NODE_ENV` khác `production`): `/api/dev/sign-in`, `/api/dev/sign-out`, `/api/dev/users`. Khi `NODE_ENV=production` backend từ chối chạy ở chế độ này, trừ khi đặt `ALLOW_DEV_AUTH=1` (chỉ cho bản demo Docker) và `SESSION_SECRET`.
+- `dev` (mặc định khi chưa deploy): `/api/dev/sign-in`, `/api/dev/sign-out`, `/api/dev/users`. Khi `NODE_ENV=production` hoặc chạy trên Vercel (`VERCEL_ENV` là `production`/`preview`) backend từ chối khởi động ở chế độ này, trừ khi đặt `ALLOW_DEV_AUTH=1` (chỉ cho bản demo Docker) và `SESSION_SECRET` dài ít nhất 32 ký tự.
 - `supabase` (production): trình duyệt đăng nhập bằng Supabase Auth. Backend đọc cookie `sb-<ref>-auth-token` (kể cả dạng chia `.0`, `.1` và tiền tố `base64-`) mà frontend chuyển tiếp, hoặc header `Authorization: Bearer`. JWT được kiểm tra bằng `SUPABASE_JWT_SECRET` (HS256) hoặc JWKS của project (`NEXT_PUBLIC_SUPABASE_URL/auth/v1/.well-known/jwks.json`). Người dùng mới chưa có profile thì backend tạo.
 
 ## Cron
@@ -66,11 +97,11 @@ Ba job chạy định kỳ, gọi bằng `POST` (hoặc `GET` cho Vercel Cron) v
 | `/api/internal/cron/release-credit`   | Credit pending quá hạn giữ → available, báo cho người nhận                                |
 | `/api/internal/cron/all`              | Cả ba theo thứ tự (local, Docker)                                                         |
 
-Không đặt `CRON_SECRET` thì cron chỉ chạy được khi `AUTH_MODE=dev`. Seed có sẵn việc cho cả ba job: thử `pnpm cron` rồi xem ví của `minhthu`.
+Không đặt `CRON_SECRET` thì cron chỉ chạy được khi `AUTH_MODE=dev` trên máy chưa deploy (local, test); bản demo chạy `NODE_ENV=production` vẫn phải có `CRON_SECRET`. Seed có sẵn việc cho cả ba job: thử `pnpm cron` rồi xem ví của `minhthu`.
 
 ## Upload
 
-`POST /api/uploads` kiểm tra loại và dung lượng theo `LIMITS` (ảnh 20 MB, video 100 MB và 60 giây, avatar 2 MB, cover 5 MB, file skill 10 MB) trước khi ký URL. Có `R2_*` thì trả presigned PUT của R2; không có thì trả URL local ký HMAC. Khi nhận file local, backend kiểm tra chữ ký, kích thước và magic bytes; khi trả file thì dùng `Content-Type` đã lưu lúc ký, kèm `X-Content-Type-Options: nosniff`.
+`POST /api/uploads` kiểm tra loại và dung lượng theo `LIMITS` (ảnh 20 MB, video 100 MB và 60 giây, avatar 2 MB, cover 5 MB, file skill 10 MB) trước khi ký URL. Có `R2_*` thì trả presigned PUT của R2; không có thì trả URL local ký HMAC. Khi nhận file local, backend kiểm tra chữ ký, kích thước (đọc tối đa đúng số byte đã ký, kể cả khi body gửi dạng chunked) và magic bytes, và mỗi key chỉ ghi được một lần; khi trả file thì dùng `Content-Type` đã lưu lúc ký, kèm `X-Content-Type-Options: nosniff`. Ở production mà không có R2, backend đòi `UPLOAD_SIGNING_SECRET` (hoặc `SESSION_SECRET`) dài ít nhất 32 ký tự. Body JSON của mọi request khác tối đa 1 MB.
 
 ## Chống lạm dụng và kiểm duyệt
 
@@ -101,6 +132,8 @@ src/
   storage/            R2, lưu local, giới hạn file
   shared/             core (luật Credit, số phiếu, giờ VN…) và timeline: bản gốc, frontend chép lại
   test/               helper tạo PGlite + seed và API cho test
+scripts/
+  smoke.sh            kiểm tra nhanh một backend đang chạy (Docker, CI)
 supabase/
   bootstrap.sql       phần Supabase có sẵn, cho Postgres thường
   migrations/         SQL: bảng (drizzle-kit) + RLS, trigger, RPC (viết tay)
@@ -119,12 +152,16 @@ Mỗi module chỉ lộ ra qua `index.ts`, và ESLint chặn import thẳng vào
    ```bash
    supabase db push
    ```
-2. Đặt `DATABASE_URL` (pooler), `AUTH_MODE=supabase`, `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_JWT_SECRET` (nếu project còn dùng HS256), `CRON_SECRET` và các biến R2 (xem `.env.example`).
+2. Đặt `DATABASE_URL` (pooler), `AUTH_MODE=supabase`, `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_JWT_SECRET` (nếu project còn dùng HS256), `CRON_SECRET` và các biến R2 (xem `.env.example`). Thiếu R2 thì production phải có `UPLOAD_SIGNING_SECRET` hoặc `SESSION_SECRET` (≥ 32 ký tự), nếu không backend từ chối khởi động.
 
 ## Nhánh, CI/CD và deploy
 
 - **`main` được khoá.** Không ai đẩy thẳng vào `main`. Mọi thay đổi đi qua Pull Request, CI phải xanh, và chỉ chủ dự án (@jeikai) được merge.
-- **Mỗi lần push lên bất kỳ nhánh nào** và mỗi PR vào `main`: Prettier → ESLint → typecheck → test → build.
+- **Mỗi lần push lên bất kỳ nhánh nào** và mỗi PR vào `main`:
+  - `Lint, format, test, build`: Prettier → ESLint → typecheck → test (PGlite) → build.
+  - `Postgres integration`: Postgres 17 (service container), `node dist/cli.js seed` hai lần (migration + seed phải chạy lại được), chạy `dist/server.js` rồi `scripts/smoke.sh`.
+  - `Docker image`: build image (cache GHA), `docker compose up --wait`, rồi `scripts/smoke.sh` trên compose.
+  - `Secret scan (gitleaks)`, `Dependency audit`, và CodeQL (workflow riêng).
 - **Deploy production:** merge PR vào `main`, rồi gắn tag lên commit đó:
   ```bash
   git checkout main && git pull
@@ -132,5 +169,5 @@ Mỗi module chỉ lộ ra qua `index.ts`, và ESLint chặn import thẳng vào
   ```bash
   git tag v0.1.0 && git push origin v0.1.0
   ```
-  CI chạy lại các bước kiểm tra. Nếu tag không nằm trên `main` thì CI dừng, còn nếu qua hết thì CI deploy lên Vercel.
+  CI chạy lại các bước kiểm tra. Nếu tag không nằm trên `main` thì CI dừng, còn nếu qua hết thì CI đẩy image lên `ghcr.io/montakun/backend:<tag>` và `:latest` (job `Publish image (GHCR)`, job duy nhất có quyền `packages: write`) và deploy lên Vercel.
 - **Cài đặt một lần cho deploy:** tạo project trên Vercel cho repo này (framework Hono, nhập env theo `.env.example`), rồi thêm ba secret vào GitHub (Settings → Secrets and variables → Actions): `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`. File `vercel.json` tắt tự deploy theo git, nên chỉ tag mới deploy.
