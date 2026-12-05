@@ -100,6 +100,20 @@ describe("cron jobs", () => {
     ]);
   }, 30_000);
 
+  it("is never open on a deployed demo, even with dev sign-in", async () => {
+    const api = await createTestApi({
+      env: {
+        NODE_ENV: "production",
+        AUTH_MODE: "dev",
+        ALLOW_DEV_AUTH: "1",
+        SESSION_SECRET: "a-session-secret-that-is-at-least-32-chars",
+      },
+    });
+    const r = await api.call("POST", "/internal/cron/all");
+    expect(r.status).toBe(401);
+    expect(r.json.error.message).toMatch(/CRON_SECRET/);
+  }, 30_000);
+
   it("needs the cron secret when one is set", async () => {
     const api = await createTestApi({ env: { CRON_SECRET: "a-very-long-cron-secret" } });
     expect((await api.call("POST", "/internal/cron/all")).status).toBe(401);

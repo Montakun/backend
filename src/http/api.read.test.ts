@@ -231,3 +231,19 @@ describe("skills, profiles, leaderboard", () => {
     }
   });
 });
+
+describe("forged cursors", () => {
+  it("answer 400, not 500, when a cursor value cannot be cast", async () => {
+    const two = Buffer.from(JSON.stringify(["not-a-date", "nope"])).toString("base64url");
+    const three = Buffer.from(JSON.stringify(["x", "not-a-date", "nope"])).toString("base64url");
+    for (const [path, as] of [
+      [`/prompts?cursor=${two}`, undefined],
+      [`/prompts?tab=top-week&cursor=${three}`, undefined],
+      [`/notifications?cursor=${two}`, "minhthu"],
+    ] as const) {
+      const r = await t.get(path, as);
+      expect(r.status, path).toBe(400);
+      expect(r.json.error.code).toBe("BAD_REQUEST");
+    }
+  });
+});

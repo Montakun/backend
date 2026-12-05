@@ -30,7 +30,7 @@ export const DEV_COOKIE = "montaku_dev";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function createAuthenticator(env: BackendEnv): Authenticator {
-  const secure = env.NODE_ENV === "production";
+  const secure = env.deployed;
   const clearSupabaseCookies = (c: Context) => {
     for (const name of Object.keys(getCookie(c)))
       if (/^sb-.+-auth-token(\.\d+)?$/.test(name)) deleteCookie(c, name, { path: "/" });
@@ -124,7 +124,12 @@ export function accessTokenFromCookies(cookies: Record<string, string>): string 
 }
 
 function parseSessionValue(raw: string): string | null {
-  let text = decodeURIComponent(raw);
+  let text: string;
+  try {
+    text = decodeURIComponent(raw);
+  } catch {
+    return null; // malformed %-escape: no session, not a 500
+  }
   if (text.startsWith("base64-")) {
     try {
       text = Buffer.from(text.slice(7), "base64url").toString("utf8");

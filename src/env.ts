@@ -4,6 +4,8 @@ import { z } from "zod";
  * Backend environment, validated once. Secrets are read here and nowhere else
  * (ESLint blocks process.env.<SECRET> in every other file).
  */
+const DEV_SECRET = "montaku-dev-only-secret-do-not-use-in-production";
+
 const optionalString = z
   .string()
   .optional()
@@ -16,6 +18,8 @@ const flag = z
 const schema = z
   .object({
     NODE_ENV: z.string().default("development"),
+    /** Set by Vercel on every deployment (production | preview | development). */
+    VERCEL_ENV: optionalString,
     /** Unset → PGlite in process (migrations + seed at start). Set → real Postgres. */
     DATABASE_URL: optionalString,
     /** PGlite only: keep the database in this folder between restarts (default: in memory). */
@@ -58,25 +62,45 @@ const schema = z
     /** HMAC key for local upload URLs; defaults to SESSION_SECRET or a dev value. */
     UPLOAD_SIGNING_SECRET: optionalString,
   })
-  .transform((env) => ({
-    ...env,
-    AUTH_MODE: env.AUTH_MODE ?? (env.NODE_ENV === "production" ? "supabase" : "dev"),
-  }))
+  .transform((env) => {
+    /** Deployed: NODE_ENV=production, or any Vercel deployment (preview URLs are public too). */
+    const deployed =
+      env.NODE_ENV === "production" ||
+      env.VERCEL_ENV === "production" ||
+      env.VERCEL_ENV === "preview";
+    return {
+      ...env,
+      deployed,
+      AUTH_MODE: env.AUTH_MODE ?? (deployed ? "supabase" : "dev"),
+    };
+  })
   .superRefine((env, ctx) => {
-    const prod = env.NODE_ENV === "production";
+    const prod = env.deployed;
     if (env.AUTH_MODE === "dev" && prod && !env.ALLOW_DEV_AUTH)
       ctx.addIssue({
         code: "custom",
         message:
-          "AUTH_MODE=dev is refused when NODE_ENV=production (set ALLOW_DEV_AUTH=1 for demos)",
+          "AUTH_MODE=dev is refused when NODE_ENV=production or on Vercel (set ALLOW_DEV_AUTH=1 for demos)",
       });
     if (env.AUTH_MODE === "supabase" && !env.SUPABASE_JWT_SECRET && !env.NEXT_PUBLIC_SUPABASE_URL)
       ctx.addIssue({
         code: "custom",
         message: "AUTH_MODE=supabase needs SUPABASE_JWT_SECRET or NEXT_PUBLIC_SUPABASE_URL (JWKS)",
       });
-    if (prod && !env.SESSION_SECRET && env.AUTH_MODE === "dev")
-      ctx.addIssue({ code: "custom", message: "Set SESSION_SECRET in production" });
+    // Deployed, every HMAC key must be a real secret: never the built-in dev value.
+    const weak = (v: string | undefined) => !v || v.length < 32 || v === DEV_SECRET;
+    if (prod && env.AUTH_MODE === "dev" && weak(env.SESSION_SECRET))
+      ctx.addIssue({
+        code: "custom",
+        message: "Set SESSION_SECRET (at least 32 characters) in production",
+      });
+    const localUploads = !r2Config(env);
+    if (prod && localUploads && weak(env.UPLOAD_SIGNING_SECRET ?? env.SESSION_SECRET))
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Local uploads in production need UPLOAD_SIGNING_SECRET or SESSION_SECRET (at least 32 characters)",
+      });
   });
 
 export type BackendEnv = z.infer<typeof schema>;
@@ -88,13 +112,21 @@ export function backendEnv(source: Record<string, string | undefined> = process.
   return cached;
 }
 
-const DEV_SECRET = "montaku-dev-only-secret-do-not-use-in-production";
 export const sessionSecret = (env: BackendEnv) => env.SESSION_SECRET ?? DEV_SECRET;
 export const uploadSecret = (env: BackendEnv) =>
   env.UPLOAD_SIGNING_SECRET ?? env.SESSION_SECRET ?? DEV_SECRET;
 
 /** R2 settings, or null when R2 is not set up (local disk storage). */
-export function r2Config(env: BackendEnv) {
+export function r2Config(
+  env: Pick<
+    BackendEnv,
+    | "R2_ACCOUNT_ID"
+    | "R2_ACCESS_KEY_ID"
+    | "R2_SECRET_ACCESS_KEY"
+    | "R2_BUCKET"
+    | "R2_PUBLIC_BASE_URL"
+  >,
+) {
   const { R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET } = env;
   if (!R2_ACCOUNT_ID || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY || !R2_BUCKET) return null;
   return {

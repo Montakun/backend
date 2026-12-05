@@ -6,6 +6,7 @@ import { createTestApi } from "../test/api";
 import { accessTokenFromCookies } from "./index";
 
 const SECRET = "test-supabase-jwt-secret-at-least-32-characters";
+const LONG = "a-session-secret-that-is-at-least-32-chars";
 const MINHTHU = "00000000-0000-4000-a000-000000000001";
 const NEW_USER = "99999999-9999-4999-8999-999999999999";
 
@@ -29,27 +30,60 @@ const token = (
 describe("environment", () => {
   it("defaults to dev sign-in locally and Supabase in production", () => {
     expect(backendEnv({}).AUTH_MODE).toBe("dev");
-    expect(backendEnv({ NODE_ENV: "production", SUPABASE_JWT_SECRET: SECRET }).AUTH_MODE).toBe(
-      "supabase",
-    );
+    expect(
+      backendEnv({ NODE_ENV: "production", SUPABASE_JWT_SECRET: SECRET, SESSION_SECRET: LONG })
+        .AUTH_MODE,
+    ).toBe("supabase");
   });
   it("refuses dev sign-in in production unless ALLOW_DEV_AUTH=1", () => {
     expect(() =>
-      backendEnv({ NODE_ENV: "production", AUTH_MODE: "dev", SESSION_SECRET: "x" }),
+      backendEnv({ NODE_ENV: "production", AUTH_MODE: "dev", SESSION_SECRET: LONG }),
     ).toThrow(/ALLOW_DEV_AUTH/);
     expect(
       backendEnv({
         NODE_ENV: "production",
         AUTH_MODE: "dev",
         ALLOW_DEV_AUTH: "1",
-        SESSION_SECRET: "x",
+        SESSION_SECRET: LONG,
       }).AUTH_MODE,
     ).toBe("dev");
     expect(() => backendEnv({ AUTH_MODE: "supabase" })).toThrow(/SUPABASE_JWT_SECRET/);
   });
+  it("treats any Vercel deployment as production", () => {
+    expect(() => backendEnv({ VERCEL_ENV: "preview", AUTH_MODE: "dev" })).toThrow(/ALLOW_DEV_AUTH/);
+    const env = backendEnv({
+      VERCEL_ENV: "preview",
+      SUPABASE_JWT_SECRET: SECRET,
+      SESSION_SECRET: LONG,
+    });
+    expect(env.AUTH_MODE).toBe("supabase");
+    expect(env.deployed).toBe(true);
+  });
+  it("refuses weak or missing signing secrets once deployed", () => {
+    const demo = { NODE_ENV: "production", AUTH_MODE: "dev", ALLOW_DEV_AUTH: "1" };
+    expect(() => backendEnv({ ...demo, SESSION_SECRET: "short" })).toThrow(/SESSION_SECRET/);
+    expect(() => backendEnv({ ...demo })).toThrow(/SESSION_SECRET/);
+    // Supabase sign-in with local uploads: the upload links still need a real HMAC key.
+    const supa = { NODE_ENV: "production", SUPABASE_JWT_SECRET: SECRET };
+    expect(() => backendEnv(supa)).toThrow(/UPLOAD_SIGNING_SECRET/);
+    expect(backendEnv({ ...supa, UPLOAD_SIGNING_SECRET: LONG }).AUTH_MODE).toBe("supabase");
+    // With R2 there are no local upload links to sign.
+    expect(
+      backendEnv({
+        ...supa,
+        R2_ACCOUNT_ID: "a",
+        R2_ACCESS_KEY_ID: "b",
+        R2_SECRET_ACCESS_KEY: "c",
+        R2_BUCKET: "d",
+      }).AUTH_MODE,
+    ).toBe("supabase");
+  });
 });
 
 describe("Supabase session cookie", () => {
+  it("treats a malformed cookie as no session instead of throwing (no 500)", () => {
+    expect(accessTokenFromCookies({ "sb-abc-auth-token": "%E0%A4%A" })).toBeNull();
+  });
   it("reads plain, base64- and chunked cookies", () => {
     const session = JSON.stringify({ access_token: "a.b.c", refresh_token: "r" });
     expect(accessTokenFromCookies({ "sb-abc-auth-token": session })).toBe("a.b.c");

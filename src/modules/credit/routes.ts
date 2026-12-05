@@ -13,13 +13,14 @@ export const creditRoutes = new Hono<AppEnv>().get("/wallet", async (c) => {
 
 /**
  * Cron auth: Authorization: Bearer CRON_SECRET. Without a secret the jobs run only in dev
- * sign-in mode (local, Docker demo); otherwise they are refused.
+ * sign-in mode on a machine that is not deployed (local, tests); otherwise they are refused.
+ * A deployed demo (NODE_ENV=production + ALLOW_DEV_AUTH=1) still needs CRON_SECRET.
  */
 function requireCron(c: Ctx) {
   const { env } = c.get("deps");
   const secret = env.CRON_SECRET;
   if (!secret) {
-    if (env.AUTH_MODE === "dev") return;
+    if (env.AUTH_MODE === "dev" && !env.deployed) return;
     throw new ApiError(401, "UNAUTHENTICATED", "CRON_SECRET is not configured");
   }
   const got = /^Bearer\s+(.+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";

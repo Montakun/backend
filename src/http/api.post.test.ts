@@ -114,6 +114,55 @@ describe("uploads", () => {
   });
 });
 
+describe("upload hardening", () => {
+  const sign = async (size: number) =>
+    (
+      await t.call("POST", "/uploads", {
+        as: "quanghuy",
+        body: { fileName: "x.png", mime: "image/png", size, purpose: "prompt-media" },
+      })
+    ).json as { key: string; uploadUrl: string };
+
+  it("writes a signed key once: replaying the link cannot replace the file", async () => {
+    const first = await sign(PNG.length);
+    expect((await t.app.request(first.uploadUrl, { method: "PUT", body: PNG })).status).toBe(204);
+    // The link is still within its 10 minutes, but its key already holds a file.
+    const replay = await t.app.request(first.uploadUrl, { method: "PUT", body: PNG });
+    expect(replay.status).toBe(409);
+    expect((await t.app.request(`/api/uploads/local/${first.key}`)).status).toBe(200);
+  });
+
+  it("stops reading a chunked body at the signed size", async () => {
+    const signed = await sign(PNG.length);
+    const stream = new ReadableStream<Uint8Array>({
+      start(ctl) {
+        ctl.enqueue(PNG);
+        ctl.enqueue(new Uint8Array(1024 * 1024));
+        ctl.close();
+      },
+    });
+    const res = await t.app.request(signed.uploadUrl, {
+      method: "PUT",
+      body: stream,
+      duplex: "half",
+    } as RequestInit);
+    expect(res.status).toBe(413);
+  });
+
+  it("answers 404, not 500, for a malformed file path", async () => {
+    expect((await t.app.request("/api/uploads/local/u/%E0%A4%A")).status).toBe(404);
+  });
+
+  it("refuses JSON bodies over 1 MB", async () => {
+    const r = await t.call("POST", "/prompts", {
+      as: "quanghuy",
+      body: { kind: "image", title: "x".repeat(1024 * 1024 + 1) },
+    });
+    expect(r.status).toBe(413);
+    expect(r.json.error.code).toBe("PAYLOAD_TOO_LARGE");
+  });
+});
+
 describe("posting", () => {
   it("saves a draft with only a title and kind, without media or the daily count", async () => {
     const r = await t.call("POST", "/prompts", {

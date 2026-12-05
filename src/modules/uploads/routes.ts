@@ -9,8 +9,40 @@ import { checkUploadFor, objectKey, sniffMatches, UPLOAD_PURPOSES } from "../../
 
 const keyFromPath = (c: Ctx) => {
   const i = c.req.path.indexOf("/uploads/local/");
-  return decodeURIComponent(c.req.path.slice(i + "/uploads/local/".length));
+  try {
+    return decodeURIComponent(c.req.path.slice(i + "/uploads/local/".length));
+  } catch {
+    throw new ApiError(404, "NOT_FOUND", "No such file");
+  }
 };
+
+/**
+ * Reads the request body but stops at `max` bytes, so a chunked body (no Content-Length)
+ * cannot make the server buffer more than was signed for. null = too many bytes.
+ */
+async function readAtMost(req: Request, max: number): Promise<Uint8Array | null> {
+  if (!req.body) return new Uint8Array(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const ch of chunks) {
+    out.set(ch, at);
+    at += ch.length;
+  }
+  return out;
+}
 
 function localStorage(c: Ctx) {
   const local = c.get("deps").storage.local;
@@ -72,10 +104,14 @@ export const uploadRoutes = new Hono<AppEnv>()
     const [u] = await deps.db.select().from(s.uploads).where(eq(s.uploads.key, key));
     if (!u || !local.verify(key, c.req.query("exp"), c.req.query("sig"), u.mime, u.size))
       throw new ApiError(403, "FORBIDDEN", "Upload link is invalid or expired");
+    // One write per signed key: a leaked or replayed link cannot swap a file already in use.
+    if (u.status === "uploaded")
+      throw new ApiError(409, "CONFLICT", "This file is already uploaded");
     const declared = Number(c.req.header("content-length") ?? NaN);
     if (Number.isFinite(declared) && declared > u.size)
       throw new ApiError(413, "PAYLOAD_TOO_LARGE", "More bytes than signed for");
-    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    const bytes = await readAtMost(c.req.raw, u.size);
+    if (!bytes) throw new ApiError(413, "PAYLOAD_TOO_LARGE", "More bytes than signed for");
     if (bytes.length !== u.size)
       throw new ApiError(400, "BAD_REQUEST", `Expected ${u.size} bytes, got ${bytes.length}`);
     if (!sniffMatches(u.mime, bytes))

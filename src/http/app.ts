@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import pkg from "../../package.json" with { type: "json" };
 import { createAuthenticator } from "../auth";
@@ -26,6 +27,24 @@ import { clientIp } from "./helpers";
 import { memoryRateLimiter, upstashRateLimiter, type RateLimiter } from "./rate-limit";
 import { turnstileVerifier, type TurnstileVerifier } from "./turnstile";
 import { ApiError, apiError, type AppDeps, type AppEnv } from "./types";
+
+/** Largest JSON request body accepted (file bytes use the signed upload route). */
+export const JSON_BODY_MAX_BYTES = 1024 * 1024;
+
+/** invalid_text_representation, invalid_datetime_format, datetime_field_overflow, numeric_value_out_of_range. */
+const BAD_INPUT_SQLSTATES = new Set(["22P02", "22007", "22008", "22003"]);
+/** SQLSTATE of a Postgres error, also when Drizzle wraps it (postgres-js and PGlite). */
+function sqlState(err: unknown): string | undefined {
+  for (
+    let e = err, i = 0;
+    e && typeof e === "object" && i < 3;
+    e = (e as { cause?: unknown }).cause, i++
+  ) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) return code;
+  }
+  return undefined;
+}
 
 export interface ApiOptions {
   env?: BackendEnv;
@@ -66,8 +85,17 @@ export function createApi(options: ApiOptions = {}) {
       };
     })());
 
+  /** JSON bodies are small; file bytes only go through the signed local upload route. */
+  const jsonBodyLimit = bodyLimit({
+    maxSize: JSON_BODY_MAX_BYTES,
+    onError: (c) => apiError(c, 413, "PAYLOAD_TOO_LARGE", "Request body is too large"),
+  });
+
   const app = new Hono<AppEnv>()
     .basePath("/api")
+    .use((c, next) =>
+      c.req.path.startsWith("/api/uploads/local/") ? next() : jsonBodyLimit(c, next),
+    )
     .use(async (c, next) => {
       const d = await deps();
       c.set("deps", d);
@@ -132,6 +160,9 @@ export function createApi(options: ApiOptions = {}) {
           status === 413 ? "PAYLOAD_TOO_LARGE" : status === 401 ? "UNAUTHENTICATED" : "BAD_REQUEST";
         return apiError(c, status === 413 || status === 401 ? status : 400, code, err.message);
       }
+      // A client value Postgres could not cast (e.g. a forged cursor): the caller's fault, not a 500.
+      if (BAD_INPUT_SQLSTATES.has(sqlState(err) ?? ""))
+        return apiError(c, 400, "BAD_REQUEST", "Invalid parameter");
       console.error(err);
       return apiError(c, 500, "INTERNAL", "Something went wrong");
     });
