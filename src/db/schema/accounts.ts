@@ -14,7 +14,7 @@ import { authUsers } from "drizzle-orm/supabase";
 import { id, timestamps } from "./_shared";
 
 export const userRole = pgEnum("user_role", ["user", "admin"]);
-export const accountStatus = pgEnum("account_status", ["active", "disabled"]);
+export const accountStatus = pgEnum("account_status", ["active", "disabled", "banned", "deleted"]);
 
 export const teams = pgTable("teams", {
   id: id(),

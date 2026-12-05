@@ -1,2 +1,2 @@
-export { loadViewer, type Viewer } from "./viewer";
-export { accountRoutes } from "./routes";
+export { accountRoutes, devRoutes } from "./routes";
+export { loadSessionUser, viewerOf, type Viewer } from "./service";

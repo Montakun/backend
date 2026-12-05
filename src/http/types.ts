@@ -1,16 +1,73 @@
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import type { Services } from "../services";
+import type { Database, Db } from "../db";
+import type { BackendEnv } from "../env";
+import type { Storage } from "../storage";
+import type { Authenticator } from "../auth";
+import type { RateLimiter } from "./rate-limit";
+import type { TurnstileVerifier } from "./turnstile";
+import type { ContentModerator } from "../modules/moderation";
 
-export type AppEnv = { Variables: { services: Services } };
+export type ErrorCode =
+  | "BAD_REQUEST"
+  | "UNAUTHENTICATED"
+  | "FORBIDDEN"
+  | "NOT_FOUND"
+  | "CONFLICT"
+  | "RATE_LIMITED"
+  | "PAYLOAD_TOO_LARGE"
+  | "INTERNAL";
+
+/** Everything a request may use. Built once per process (or per test). */
+export interface AppDeps {
+  env: BackendEnv;
+  database: Database;
+  db: Db;
+  now: () => Date;
+  storage: Storage;
+  auth: Authenticator;
+  rateLimiter: RateLimiter;
+  turnstile: TurnstileVerifier;
+  moderator: ContentModerator;
+}
+
+/** The signed-in person as the backend sees them (never sent as is). */
+export interface SessionUser {
+  id: string;
+  handle: string;
+  displayName: string;
+  avatarUrl: string | null;
+  role: "user" | "admin";
+  status: "active" | "disabled" | "banned" | "deleted";
+  locale: string;
+}
+
+export type AppEnv = { Variables: { deps: AppDeps; user: SessionUser | null } };
+export type Ctx = Context<AppEnv>;
+
+/** Thrown anywhere in a handler; rendered as the SRS error shape by app.onError. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: ContentfulStatusCode,
+    readonly code: ErrorCode,
+    message: string,
+    readonly details?: unknown,
+    readonly headers?: Record<string, string>,
+  ) {
+    super(message);
+  }
+}
 
 /** Error shape from SRS "13. API & Tích hợp": { error: { code, message, details? } }. */
 export function apiError(
   c: Context,
   status: ContentfulStatusCode,
-  code: string,
+  code: ErrorCode,
   message: string,
   details?: unknown,
 ) {
-  return c.json({ error: { code, message, ...(details ? { details } : {}) } }, status);
+  return c.json(
+    { error: { code, message, ...(details !== undefined ? { details } : {}) } },
+    status,
+  );
 }

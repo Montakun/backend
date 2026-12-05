@@ -1,15 +1,30 @@
 import { serve } from "@hono/node-server";
 import { createApi } from "./http/app";
 
-// Runs the backend on its own (default port 4000), for API work without a frontend
-// or for hosting it apart from Vercel later. Same code as the /api mount in the frontends.
+// Runs the backend on its own (default port 4000): local work, Docker, any self-hosting.
+// Same app as the Vercel entry (src/index.ts).
 try {
   process.loadEnvFile(".env"); // backend/.env, optional
 } catch {
-  // no .env: mock defaults
+  // no .env: PGlite + dev sign-in defaults
 }
 const port = Number(process.env.PORT ?? 4000);
-serve({ fetch: createApi().fetch, port }, (info) => {
-  // eslint-disable-next-line no-console -- startup line for the standalone server
-  console.log(`Montaku backend on http://localhost:${info.port}/api/health`);
-});
+const app = createApi();
+// Open the database (and seed PGlite) before taking traffic.
+const { database } = await app.ready();
+const server = serve(
+  { fetch: app.fetch, port, hostname: process.env.HOST ?? "0.0.0.0" },
+  (info) => {
+    // eslint-disable-next-line no-console -- startup line for the standalone server
+    console.log(`Montaku backend on http://localhost:${info.port}/api/health`);
+  },
+);
+
+// docker stop / Ctrl-C: stop taking connections, close the database pool, then exit.
+for (const signal of ["SIGTERM", "SIGINT"] as const)
+  process.once(signal, () => {
+    server.close(() => {
+      void database.close().finally(() => process.exit(0));
+    });
+    setTimeout(() => process.exit(0), 5_000).unref();
+  });

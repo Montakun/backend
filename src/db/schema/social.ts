@@ -10,6 +10,7 @@ import {
   real,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import { profiles } from "./accounts";
@@ -89,7 +90,10 @@ export const notifications = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => profiles.id, { onDelete: "cascade" }),
+    /** like_milestone | comment | follow | credit_available | report_result | moderation */
     kind: text("kind").notNull(),
+    actorId: uuid("actor_id").references(() => profiles.id, { onDelete: "set null" }),
+    promptId: uuid("prompt_id").references(() => prompts.id, { onDelete: "cascade" }),
     payload: jsonb("payload")
       .notNull()
       .default(sql`'{}'::jsonb`),
@@ -106,6 +110,7 @@ export const reportReason = pgEnum("report_reason", [
   "jailbreak",
   "repost",
   "spam",
+  "copyright",
   "other",
 ]);
 export const reportStatus = pgEnum("report_status", ["open", "resolved", "rejected"]);
@@ -115,20 +120,27 @@ export const moderationAction = pgEnum("moderation_action", [
   "remove",
   "ban",
   "revoke_credit",
+  "restore",
+  "unban",
+  "flag",
 ]);
 
-export const reports = pgTable("reports", {
-  id: id(),
-  reporterId: uuid("reporter_id")
-    .notNull()
-    .references(() => profiles.id, { onDelete: "cascade" }),
-  targetType: reportTarget("target_type").notNull(),
-  targetId: uuid("target_id").notNull(),
-  reason: reportReason("reason").notNull(),
-  note: text("note"),
-  status: reportStatus("status").notNull().default("open"),
-  ...timestamps,
-});
+export const reports = pgTable(
+  "reports",
+  {
+    id: id(),
+    reporterId: uuid("reporter_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    targetType: reportTarget("target_type").notNull(),
+    targetId: uuid("target_id").notNull(),
+    reason: reportReason("reason").notNull(),
+    note: text("note"),
+    status: reportStatus("status").notNull().default("open"),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("reports_once_key").on(t.reporterId, t.targetType, t.targetId)],
+);
 
 export const moderationActions = pgTable("moderation_actions", {
   id: id(),
@@ -137,5 +149,9 @@ export const moderationActions = pgTable("moderation_actions", {
   targetId: uuid("target_id").notNull(),
   action: moderationAction("action").notNull(),
   reason: text("reason"),
+  meta: jsonb("meta")
+    .$type<Record<string, unknown>>()
+    .notNull()
+    .default(sql`'{}'::jsonb`),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

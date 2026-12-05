@@ -28,6 +28,9 @@ export const LIMITS = {
   videoMaxBytes: 100 * 1024 * 1024,
   videoMaxSeconds: 60,
   skillFileMaxBytes: 10 * 1024 * 1024,
+  avatarMaxBytes: 2 * 1024 * 1024,
+  coverMaxBytes: 5 * 1024 * 1024,
+  mediaPerPrompt: 10,
   postsPerDay: 20,
   commentMaxChars: 2_000,
 } as const;

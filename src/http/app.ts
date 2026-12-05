@@ -1,34 +1,173 @@
 import { Hono } from "hono";
-import { backendEnv, supabaseConfig, type BackendEnv } from "../env";
-import { accountRoutes } from "../modules/accounts";
-import { promptRoutes } from "../modules/prompts";
-import { createServices } from "../services";
-import { supabaseFromRequest } from "./supabase";
-import { apiError, type AppEnv } from "./types";
+import { bodyLimit } from "hono/body-limit";
+import { HTTPException } from "hono/http-exception";
+import pkg from "../../package.json" with { type: "json" };
+import { createAuthenticator } from "../auth";
+import { openDatabase, type Database } from "../db";
+import { backendEnv, type BackendEnv } from "../env";
+import { accountRoutes, devRoutes, loadSessionUser } from "../modules/accounts";
+import { creditRoutes, cronRoutes } from "../modules/credit";
+import {
+  adminRoutes,
+  keywordModerator,
+  reportRoutes,
+  type ContentModerator,
+} from "../modules/moderation";
+import { promptRoutes, skillRoutes } from "../modules/prompts";
+import {
+  commentRoutes,
+  leaderboardRoutes,
+  notificationRoutes,
+  promptSocialRoutes,
+  userRoutes,
+} from "../modules/social";
+import { uploadRoutes } from "../modules/uploads";
+import { createStorage, type Storage } from "../storage";
+import { clientIp } from "./helpers";
+import { describeError } from "./log";
+import { memoryRateLimiter, upstashRateLimiter, type RateLimiter } from "./rate-limit";
+import { turnstileVerifier, type TurnstileVerifier } from "./turnstile";
+import { ApiError, apiError, type AppDeps, type AppEnv } from "./types";
+
+/** Largest JSON request body accepted (file bytes use the signed upload route). */
+export const JSON_BODY_MAX_BYTES = 1024 * 1024;
+
+/** invalid_text_representation, invalid_datetime_format, datetime_field_overflow, numeric_value_out_of_range. */
+const BAD_INPUT_SQLSTATES = new Set(["22P02", "22007", "22008", "22003"]);
+/** SQLSTATE of a Postgres error, also when Drizzle wraps it (postgres-js and PGlite). */
+function sqlState(err: unknown): string | undefined {
+  for (
+    let e = err, i = 0;
+    e && typeof e === "object" && i < 3;
+    e = (e as { cause?: unknown }).cause, i++
+  ) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) return code;
+  }
+  return undefined;
+}
+
+export interface ApiOptions {
+  env?: BackendEnv;
+  /** An open database (tests pass a fresh PGlite); otherwise opened from DATABASE_URL. */
+  database?: Database | Promise<Database>;
+  now?: () => Date;
+  storage?: Storage;
+  rateLimiter?: RateLimiter;
+  turnstile?: TurnstileVerifier;
+  moderator?: ContentModerator;
+}
 
 /**
  * The whole HTTP API under /api. Deployed on Vercel from src/index.ts, run locally by
  * src/standalone.ts, and tested with app.request(). Frontends reach it through their /api rewrite.
  */
-export function createApi(env: BackendEnv = backendEnv()) {
-  const supabase = supabaseConfig(env);
-  return new Hono<AppEnv>()
+export function createApi(options: ApiOptions = {}) {
+  const env = options.env ?? backendEnv();
+  const now = options.now ?? (() => new Date());
+  let ready: Promise<AppDeps> | undefined;
+  const deps = () =>
+    (ready ??= (async () => {
+      const database = await (options.database ?? openDatabase(env, now));
+      return {
+        env,
+        database,
+        db: database.db,
+        now,
+        storage: options.storage ?? createStorage(env),
+        auth: createAuthenticator(env),
+        rateLimiter:
+          options.rateLimiter ??
+          (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN
+            ? upstashRateLimiter(env.UPSTASH_REDIS_REST_URL, env.UPSTASH_REDIS_REST_TOKEN)
+            : memoryRateLimiter()),
+        turnstile: options.turnstile ?? turnstileVerifier(env.TURNSTILE_SECRET_KEY),
+        moderator: options.moderator ?? keywordModerator(),
+      };
+    })());
+
+  /** JSON bodies are small; file bytes only go through the signed local upload route. */
+  const jsonBodyLimit = bodyLimit({
+    maxSize: JSON_BODY_MAX_BYTES,
+    onError: (c) => apiError(c, 413, "PAYLOAD_TOO_LARGE", "Request body is too large"),
+  });
+
+  const app = new Hono<AppEnv>()
     .basePath("/api")
+    .use((c, next) =>
+      c.req.path.startsWith("/api/uploads/local/") ? next() : jsonBodyLimit(c, next),
+    )
     .use(async (c, next) => {
-      c.set(
-        "services",
-        createServices({ env, supabase: supabase ? supabaseFromRequest(c, supabase) : null }),
-      );
+      const d = await deps();
+      c.set("deps", d);
+      const identity = await d.auth.identify(c);
+      c.set("user", identity ? await loadSessionUser(d, identity) : null);
+      c.header("X-Content-Type-Options", "nosniff");
       await next();
     })
-    .get("/health", (c) => c.json({ ok: true, dataSource: env.DATA_SOURCE }))
+    /** Mutations are rate limited per viewer, or per IP when anonymous. */
+    .use(async (c, next) => {
+      const method = c.req.method;
+      if (
+        method !== "GET" &&
+        method !== "HEAD" &&
+        method !== "OPTIONS" &&
+        !c.req.path.startsWith("/api/internal/")
+      ) {
+        const d = c.get("deps");
+        const who = c.get("user")?.id ?? `ip:${clientIp(c)}`;
+        const r = await d.rateLimiter.hit(`mut:${who}`, d.env.RATE_LIMIT_PER_MINUTE, 60_000);
+        if (!r.ok)
+          throw new ApiError(429, "RATE_LIMITED", "Too many requests, slow down", undefined, {
+            "Retry-After": String(r.retryAfterS),
+          });
+      }
+      await next();
+    })
+    .get("/health", async (c) => {
+      const d = c.get("deps");
+      c.header("Cache-Control", "no-store");
+      return c.json({
+        ok: true,
+        db: d.database.kind,
+        auth: d.auth.mode,
+        storage: d.storage.kind,
+        version: pkg.version,
+      });
+    })
     .route("/me", accountRoutes)
+    .route("/dev", devRoutes)
     .route("/prompts", promptRoutes)
+    .route("/prompts", promptSocialRoutes)
+    .route("/prompts", reportRoutes)
+    .route("/comments", commentRoutes)
+    .route("/skills", skillRoutes)
+    .route("/users", userRoutes)
+    .route("/leaderboard", leaderboardRoutes)
+    .route("/notifications", notificationRoutes)
+    .route("/credit", creditRoutes)
+    .route("/uploads", uploadRoutes)
+    .route("/admin", adminRoutes)
+    .route("/internal/cron", cronRoutes)
     .notFound((c) => apiError(c, 404, "NOT_FOUND", "No such endpoint"))
     .onError((err, c) => {
-      console.error(err);
+      if (err instanceof ApiError) {
+        for (const [k, v] of Object.entries(err.headers ?? {})) c.header(k, v);
+        return apiError(c, err.status, err.code, err.message, err.details);
+      }
+      if (err instanceof HTTPException) {
+        const status = err.status;
+        const code =
+          status === 413 ? "PAYLOAD_TOO_LARGE" : status === 401 ? "UNAUTHENTICATED" : "BAD_REQUEST";
+        return apiError(c, status === 413 || status === 401 ? status : 400, code, err.message);
+      }
+      // A client value Postgres could not cast (e.g. a forged cursor): the caller's fault, not a 500.
+      if (BAD_INPUT_SQLSTATES.has(sqlState(err) ?? ""))
+        return apiError(c, 400, "BAD_REQUEST", "Invalid parameter");
+      console.error("Unhandled error", describeError(err));
       return apiError(c, 500, "INTERNAL", "Something went wrong");
     });
+  return Object.assign(app, { ready: deps });
 }
 
 export type Api = ReturnType<typeof createApi>;

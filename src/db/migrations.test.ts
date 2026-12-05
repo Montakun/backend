@@ -1,34 +1,27 @@
-import { PGlite } from "@electric-sql/pglite";
-import { unaccent } from "@electric-sql/pglite/contrib/unaccent";
-import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openPglite, type Database } from "./client";
+import { applyMigrations, supabaseDir } from "./migrate";
+import { createTestDb } from "../test/db";
 
 /**
- * Applies every file in supabase/migrations to an in-memory Postgres (PGlite) with a stub of
- * Supabase's auth schema, then checks the rules that protect money-like data.
+ * Applies supabase/bootstrap.sql and every file in supabase/migrations to an in-memory
+ * Postgres (PGlite), then checks the rules that protect money-like data.
  * No Docker or Supabase project needed, so it runs in CI.
  */
-const dir = join(dirname(fileURLToPath(import.meta.url)), "../../supabase/migrations");
 const UID = "11111111-1111-1111-1111-111111111111";
-let db: PGlite;
+let database: Database;
+const db = {
+  query: <T>(q: string, p?: unknown[]) => database.query<T>(q, p).then((rows) => ({ rows })),
+  exec: (q: string) => database.exec(q),
+};
 
 beforeAll(async () => {
-  db = new PGlite({ extensions: { unaccent } });
+  database = await createTestDb({ seed: false });
   await db.exec(`
-    create schema extensions; create schema auth;
-    create role anon; create role authenticated; create role service_role;
-    create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb);
-    create function auth.uid() returns uuid language sql stable as
-      $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
-  `);
-  for (const f of readdirSync(dir)
-    .filter((f) => f.endsWith(".sql"))
-    .sort())
-    await db.exec(readFileSync(join(dir, f), "utf8").replaceAll("--> statement-breakpoint", ""));
-  await db.exec(`
-    insert into auth.users values ('${UID}', 'minh.thu@example.com', '{"full_name":"Minh Thư"}');
+    insert into auth.users (id, email, raw_user_meta_data) values ('${UID}', 'minh.thu@example.com', '{"full_name":"Minh Thư"}');
     insert into prompts (slug, author_id, kind, title, prompt_text, lang, model, status, published_at)
     values ('pho-1', '${UID}', 'video', 'Bát phở', 'Bát phở bốc khói', 'vi', 'kling', 'published', now());
     set request.jwt.claim.sub = '${UID}';
@@ -74,10 +67,51 @@ describe("supabase migrations", () => {
     expect(rows).toEqual([{ available: 20, pending: 0 }]);
   });
 
+  it("re-indexes a prompt when its tags change", async () => {
+    await db.exec(`insert into tags (name) values ('noodle-soup');
+      insert into prompt_tags (prompt_id, tag_id) select p.id, t.id from prompts p, tags t;`);
+    const { rows } = await db.query(
+      "select 1 from prompts where search_tsv @@ to_tsquery('simple', 'noodle:*')",
+    );
+    expect(rows).toHaveLength(1);
+  });
+
+  it("is idempotent: a second run applies nothing", async () => {
+    const { applyMigrations } = await import("./migrate");
+    expect(await applyMigrations(database)).toEqual([]);
+  });
+
   it("turns on RLS for every public table", async () => {
     const { rows } = await db.query<{ tablename: string }>(
       "select tablename from pg_tables where schemaname = 'public' and not rowsecurity",
     );
     expect(rows).toEqual([]);
   });
+});
+
+describe("migration runner", () => {
+  it("commits a migration and its record together: a failing file leaves nothing behind", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "montaku-migrations-"));
+    mkdirSync(join(dir, "migrations"));
+    copyFileSync(join(supabaseDir(), "bootstrap.sql"), join(dir, "bootstrap.sql"));
+    writeFileSync(join(dir, "migrations", "20990101000000_ok.sql"), "create table ok_t (id int);");
+    writeFileSync(
+      join(dir, "migrations", "20990102000000_broken.sql"),
+      "create table half_t (id int);\n--> statement-breakpoint\nselect * from no_such_table;",
+    );
+    const fresh = await openPglite();
+    try {
+      await expect(applyMigrations(fresh, dir)).rejects.toThrow(/20990102000000_broken/);
+      const recorded = await fresh.query<{ version: string }>(
+        "select version from supabase_migrations.schema_migrations order by version",
+      );
+      expect(recorded.map((r) => r.version)).toEqual(["20990101000000"]);
+      const tables = await fresh.query<{ t: string | null }>(
+        "select to_regclass('ok_t')::text as t union all select to_regclass('half_t')::text",
+      );
+      expect(tables.map((r) => r.t)).toEqual(["ok_t", null]);
+    } finally {
+      await fresh.close();
+    }
+  }, 30_000);
 });

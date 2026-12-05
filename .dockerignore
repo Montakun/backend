@@ -1,0 +1,23 @@
+# Keep the build context small and secret-free.
+.env
+.env.*
+!.env.example
+node_modules
+dist
+coverage
+.uploads
+.pglite
+.git
+.github
+.husky
+.vercel
+.idea
+.vscode
+.DS_Store
+**/.DS_Store
+*.log
+*.tsbuildinfo
+supabase/.branches
+supabase/.temp
+compose.yaml
+Dockerfile

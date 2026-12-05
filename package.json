@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "tsx watch src/standalone.ts",
     "start": "tsx src/standalone.ts",
-    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/index.js",
+    "start:prod": "node dist/server.js",
+    "build": "esbuild src/index.ts src/standalone.ts src/db/cli.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outdir=dist --entry-names=[name] && mv dist/standalone.js dist/server.js",
     "lint": "eslint .",
     "typecheck": "tsc",
     "test": "vitest run",
@@ -15,23 +16,24 @@
     "format:check": "prettier --check .",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate",
+    "db:migrate": "tsx src/db/cli.ts migrate",
+    "db:seed": "tsx src/db/cli.ts seed",
     "db:studio": "drizzle-kit studio",
+    "cron": "curl -fsS -X POST http://localhost:${PORT:-4000}/api/internal/cron/all",
     "prepare": "husky"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1184.0",
     "@aws-sdk/s3-request-presigner": "^3.1184.0",
+    "@electric-sql/pglite": "0.6.1",
     "@hono/node-server": "^2.1.11",
-    "@supabase/ssr": "^0.12.7",
-    "@supabase/supabase-js": "^2.120.0",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",
+    "jose": "^6.2.19",
     "postgres": "^3.4.7",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.6.1",
     "@eslint/js": "^9.39.0",
     "@types/node": "^24.10.0",
     "drizzle-kit": "^0.31.11",
