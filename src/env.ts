@@ -20,6 +20,13 @@ const schema = z
     NODE_ENV: z.string().default("development"),
     /** Set by Vercel on every deployment (production | preview | development). */
     VERCEL_ENV: optionalString,
+    /** Set to "1" by Vercel. */
+    VERCEL: optionalString,
+    /**
+     * Trust X-Forwarded-For / X-Real-IP for the client IP (rate limits, Turnstile).
+     * Default: on behind Vercel, off otherwise (the socket address is used).
+     */
+    TRUST_PROXY: z.enum(["0", "1", "true", "false"]).optional(),
     /** Unset → PGlite in process (migrations + seed at start). Set → real Postgres. */
     DATABASE_URL: optionalString,
     /** PGlite only: keep the database in this folder between restarts (default: in memory). */
@@ -71,6 +78,9 @@ const schema = z
     return {
       ...env,
       deployed,
+      trustProxy: env.TRUST_PROXY
+        ? env.TRUST_PROXY === "1" || env.TRUST_PROXY === "true"
+        : !!env.VERCEL,
       AUTH_MODE: env.AUTH_MODE ?? (deployed ? "supabase" : "dev"),
     };
   })

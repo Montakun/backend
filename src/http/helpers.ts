@@ -1,3 +1,4 @@
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { z } from "zod";
 import { ApiError, type Ctx, type SessionUser } from "./types";
 
@@ -102,11 +103,22 @@ export function toPage<R, T>(
     : { items, nextCursor };
 }
 
-/** Client IP for rate limiting anonymous callers (first X-Forwarded-For hop). */
+/**
+ * Client IP for rate limiting anonymous callers. X-Forwarded-For / X-Real-IP are
+ * trusted only when TRUST_PROXY is on (default on Vercel); otherwise anyone could
+ * forge a fresh bucket per request, so we use the socket address.
+ */
 export function clientIp(c: Ctx): string {
-  return (
-    c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || "local"
-  );
+  if (c.get("deps").env.trustProxy) {
+    const forwarded =
+      c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip")?.trim();
+    if (forwarded) return forwarded;
+  }
+  try {
+    return getConnInfo(c).remote.address ?? "local";
+  } catch {
+    return "local"; // not served by @hono/node-server (e.g. app.request in tests)
+  }
 }
 
 /** Turnstile (only when TURNSTILE_SECRET_KEY is set): 403 without a valid token. */

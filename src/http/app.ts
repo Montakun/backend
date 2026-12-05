@@ -24,6 +24,7 @@ import {
 import { uploadRoutes } from "../modules/uploads";
 import { createStorage, type Storage } from "../storage";
 import { clientIp } from "./helpers";
+import { describeError } from "./log";
 import { memoryRateLimiter, upstashRateLimiter, type RateLimiter } from "./rate-limit";
 import { turnstileVerifier, type TurnstileVerifier } from "./turnstile";
 import { ApiError, apiError, type AppDeps, type AppEnv } from "./types";
@@ -163,7 +164,7 @@ export function createApi(options: ApiOptions = {}) {
       // A client value Postgres could not cast (e.g. a forged cursor): the caller's fault, not a 500.
       if (BAD_INPUT_SQLSTATES.has(sqlState(err) ?? ""))
         return apiError(c, 400, "BAD_REQUEST", "Invalid parameter");
-      console.error(err);
+      console.error("Unhandled error", describeError(err));
       return apiError(c, 500, "INTERNAL", "Something went wrong");
     });
   return Object.assign(app, { ready: deps });

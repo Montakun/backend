@@ -84,7 +84,7 @@ CRON_SECRET=<giá trị CRON_SECRET trong compose.yaml> scripts/smoke.sh
 ## Đăng nhập (`AUTH_MODE`)
 
 - `dev` (mặc định khi chưa deploy): `/api/dev/sign-in`, `/api/dev/sign-out`, `/api/dev/users`. Khi `NODE_ENV=production` hoặc chạy trên Vercel (`VERCEL_ENV` là `production`/`preview`) backend từ chối khởi động ở chế độ này, trừ khi đặt `ALLOW_DEV_AUTH=1` (chỉ cho bản demo Docker) và `SESSION_SECRET` dài ít nhất 32 ký tự.
-- `supabase` (production): trình duyệt đăng nhập bằng Supabase Auth. Backend đọc cookie `sb-<ref>-auth-token` (kể cả dạng chia `.0`, `.1` và tiền tố `base64-`) mà frontend chuyển tiếp, hoặc header `Authorization: Bearer`. JWT được kiểm tra bằng `SUPABASE_JWT_SECRET` (HS256) hoặc JWKS của project (`NEXT_PUBLIC_SUPABASE_URL/auth/v1/.well-known/jwks.json`). Người dùng mới chưa có profile thì backend tạo.
+- `supabase` (production): trình duyệt đăng nhập bằng Supabase Auth. Backend đọc cookie `sb-<ref>-auth-token` (kể cả dạng chia `.0`, `.1` và tiền tố `base64-`) mà frontend chuyển tiếp, hoặc header `Authorization: Bearer`. JWT được kiểm tra bằng `SUPABASE_JWT_SECRET` (HS256) hoặc JWKS của project (`NEXT_PUBLIC_SUPABASE_URL/auth/v1/.well-known/jwks.json`). Token phải có `aud=authenticated` và `iss=NEXT_PUBLIC_SUPABASE_URL/auth/v1`. Người dùng mới chưa có profile thì backend tạo.
 
 ## Cron
 
@@ -105,7 +105,7 @@ Không đặt `CRON_SECRET` thì cron chỉ chạy được khi `AUTH_MODE=dev` 
 
 ## Chống lạm dụng và kiểm duyệt
 
-- Mọi request ghi (không phải GET) bị giới hạn theo người dùng, hoặc IP khi ẩn danh: `RATE_LIMIT_PER_MINUTE` (mặc định 120/phút), lưu trong bộ nhớ, hoặc Upstash khi có `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`. Vượt thì 429 `RATE_LIMITED` kèm `Retry-After`.
+- Mọi request ghi (không phải GET) bị giới hạn theo người dùng, hoặc IP khi ẩn danh: `RATE_LIMIT_PER_MINUTE` (mặc định 120/phút), lưu trong bộ nhớ, hoặc Upstash khi có `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`. Vượt thì 429 `RATE_LIMITED` kèm `Retry-After`. IP của người ẩn danh lấy từ socket; chỉ khi `TRUST_PROXY=1` (mặc định bật nếu có biến `VERCEL`) mới đọc hop đầu của `X-Forwarded-For` / `X-Real-IP`. Chỉ bật sau proxy ghi đè các header này.
 - Đăng tối đa 20 phiếu/ngày theo giờ Việt Nam (bản nháp không tính).
 - Có `TURNSTILE_SECRET_KEY` thì đăng phiếu, bình luận, báo cáo phải kèm `turnstileToken`.
 - Khi đăng, bộ lọc từ khoá (jailbreak, deepfake, NSFW) chuyển phiếu sang `pending_review`. Interface `ContentModerator` / `MediaScanner` trong `modules/moderation` để gắn model NSFW và perceptual hash sau.

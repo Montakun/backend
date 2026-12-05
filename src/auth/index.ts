@@ -64,6 +64,11 @@ export function createAuthenticator(env: BackendEnv): Authenticator {
           `${env.NEXT_PUBLIC_SUPABASE_URL!.replace(/\/$/, "")}/auth/v1/.well-known/jwks.json`,
         ),
       );
+  // Supabase signs tokens with iss = <project URL>/auth/v1; a token from another project is refused.
+  const issuer = env.NEXT_PUBLIC_SUPABASE_URL
+    ? `${env.NEXT_PUBLIC_SUPABASE_URL.replace(/\/$/, "")}/auth/v1`
+    : undefined;
+  const checks = { audience: "authenticated", ...(issuer ? { issuer } : {}) };
   return {
     mode: "supabase",
     async identify(c) {
@@ -72,11 +77,8 @@ export function createAuthenticator(env: BackendEnv): Authenticator {
       try {
         const { payload } =
           verifyKey instanceof Uint8Array
-            ? await jwtVerify(token, verifyKey, {
-                algorithms: ["HS256"],
-                audience: "authenticated",
-              })
-            : await jwtVerify(token, verifyKey, { audience: "authenticated" });
+            ? await jwtVerify(token, verifyKey, { algorithms: ["HS256"], ...checks })
+            : await jwtVerify(token, verifyKey, checks);
         return identityFromClaims(payload);
       } catch {
         return null;

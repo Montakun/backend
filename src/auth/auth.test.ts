@@ -12,9 +12,9 @@ const NEW_USER = "99999999-9999-4999-8999-999999999999";
 
 const token = (
   sub: string,
-  o: { secret?: string; aud?: string; exp?: string; meta?: object } = {},
-) =>
-  new SignJWT({
+  o: { secret?: string; aud?: string; exp?: string; meta?: object; iss?: string } = {},
+) => {
+  const jwt = new SignJWT({
     email: "someone@example.com",
     role: "authenticated",
     user_metadata: { full_name: "Some One", email_verified: true, ...o.meta },
@@ -24,8 +24,9 @@ const token = (
     .setSubject(sub)
     .setAudience(o.aud ?? "authenticated")
     .setIssuedAt()
-    .setExpirationTime(o.exp ?? "1h")
-    .sign(new TextEncoder().encode(o.secret ?? SECRET));
+    .setExpirationTime(o.exp ?? "1h");
+  return (o.iss ? jwt.setIssuer(o.iss) : jwt).sign(new TextEncoder().encode(o.secret ?? SECRET));
+};
 
 describe("environment", () => {
   it("defaults to dev sign-in locally and Supabase in production", () => {
@@ -146,6 +147,53 @@ describe("AUTH_MODE=supabase", () => {
       404,
     );
     expect((await t.get("/health")).json.auth).toBe("supabase");
+  }, 30_000);
+});
+
+describe("Supabase issuer", () => {
+  it("accepts only tokens issued by the configured project", async () => {
+    const t = await createTestApi({
+      env: {
+        AUTH_MODE: "supabase",
+        SUPABASE_JWT_SECRET: SECRET,
+        NEXT_PUBLIC_SUPABASE_URL: "https://proj.supabase.co/",
+      },
+    });
+    const me = async (o: { iss?: string }) =>
+      (
+        await t.call("GET", "/me", {
+          headers: { authorization: `Bearer ${await token(MINHTHU, o)}` },
+        })
+      ).json.viewer;
+    expect((await me({ iss: "https://proj.supabase.co/auth/v1" }))?.handle).toBe("minhthu");
+    expect(await me({ iss: "https://other.supabase.co/auth/v1" })).toBeNull();
+    expect(await me({})).toBeNull(); // no iss at all
+  }, 30_000);
+});
+
+describe("client IP", () => {
+  const copy = (t: Awaited<ReturnType<typeof createTestApi>>, ip: string) =>
+    t.call("POST", "/prompts/00000000-0000-4000-8000-000000000476/copy", {
+      headers: { "x-forwarded-for": ip },
+    });
+
+  it("ignores X-Forwarded-For unless TRUST_PROXY is on", async () => {
+    const t = await createTestApi({ env: { RATE_LIMIT_PER_MINUTE: "1" } });
+    expect(t.env.trustProxy).toBe(false);
+    expect((await copy(t, "203.0.113.1")).status).toBe(204);
+    // A new forged address does not buy a new bucket.
+    expect((await copy(t, "203.0.113.2")).status).toBe(429);
+  }, 30_000);
+
+  it("uses the first forwarded hop behind a trusted proxy (default on Vercel)", async () => {
+    expect(backendEnv({ VERCEL: "1", VERCEL_ENV: "development" }).trustProxy).toBe(true);
+    expect(
+      backendEnv({ VERCEL: "1", VERCEL_ENV: "development", TRUST_PROXY: "0" }).trustProxy,
+    ).toBe(false);
+    const t = await createTestApi({ env: { RATE_LIMIT_PER_MINUTE: "1", TRUST_PROXY: "1" } });
+    expect((await copy(t, "203.0.113.1, 10.0.0.1")).status).toBe(204);
+    expect((await copy(t, "203.0.113.2")).status).toBe(204);
+    expect((await copy(t, "203.0.113.1")).status).toBe(429);
   }, 30_000);
 });
 
