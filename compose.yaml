@@ -1,0 +1,55 @@
+# Montaku backend + Postgres 17, for local work and demos:
+#   docker compose up --build
+# then http://localhost:4000/api/health. Data lives in the named volumes (docker compose down -v resets it).
+# Production runs on Vercel + Supabase; this file is not a production setup.
+
+name: montaku-backend
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: montaku
+      # Local demo only; the port is not published, only the backend reaches it.
+      POSTGRES_PASSWORD: montaku # gitleaks:allow (local demo)
+      POSTGRES_DB: montaku
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U montaku -d montaku"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  backend:
+    build: .
+    image: montaku-backend:local
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://montaku:montaku@db:5432/montaku # gitleaks:allow
+      # Apply supabase/bootstrap.sql + migrations, then insert the seed, at every start (idempotent).
+      DB_MIGRATE: "1"
+      SEED: "1"
+      # DEMO ONLY: dev sign-in (POST /api/dev/sign-in { "handle": "minhthu" }) lets anyone become any
+      # seeded user, admin included. NODE_ENV=production refuses it unless ALLOW_DEV_AUTH=1.
+      # Never copy these two lines to a server reachable from the internet.
+      AUTH_MODE: dev
+      ALLOW_DEV_AUTH: "1"
+      # Placeholders for the demo (at least 32 / 16 characters). Override them in a .env next to
+      # this file or in your shell for anything shared: SESSION_SECRET=... docker compose up
+      SESSION_SECRET: ${SESSION_SECRET:-local-demo-session-secret-change-me-0123456789} # gitleaks:allow
+      CRON_SECRET: ${CRON_SECRET:-local-demo-cron-secret-change-me} # gitleaks:allow
+      VIDEO_PROVIDER: mock
+    volumes:
+      - uploads:/data/uploads
+    ports:
+      # Loopback only: with dev sign-in, anyone who can reach this port can act as the admin.
+      - "127.0.0.1:${BACKEND_PORT:-4000}:4000"
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  uploads:

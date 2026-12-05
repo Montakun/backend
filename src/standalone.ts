@@ -11,8 +11,20 @@ try {
 const port = Number(process.env.PORT ?? 4000);
 const app = createApi();
 // Open the database (and seed PGlite) before taking traffic.
-await app.ready();
-serve({ fetch: app.fetch, port, hostname: process.env.HOST ?? "0.0.0.0" }, (info) => {
-  // eslint-disable-next-line no-console -- startup line for the standalone server
-  console.log(`Montaku backend on http://localhost:${info.port}/api/health`);
-});
+const { database } = await app.ready();
+const server = serve(
+  { fetch: app.fetch, port, hostname: process.env.HOST ?? "0.0.0.0" },
+  (info) => {
+    // eslint-disable-next-line no-console -- startup line for the standalone server
+    console.log(`Montaku backend on http://localhost:${info.port}/api/health`);
+  },
+);
+
+// docker stop / Ctrl-C: stop taking connections, close the database pool, then exit.
+for (const signal of ["SIGTERM", "SIGINT"] as const)
+  process.once(signal, () => {
+    server.close(() => {
+      void database.close().finally(() => process.exit(0));
+    });
+    setTimeout(() => process.exit(0), 5_000).unref();
+  });
