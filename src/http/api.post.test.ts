@@ -1,0 +1,337 @@
+import { sql } from "drizzle-orm";
+import { beforeAll, describe, expect, it } from "vitest";
+import { schema as s } from "../db";
+import { turnstileVerifier } from "./turnstile";
+import { createTestApi, PNG, type TestApi } from "../test/api";
+
+/** Uploads and the post flow (UC-PR-02). */
+let t: TestApi;
+beforeAll(async () => {
+  t = await createTestApi();
+}, 60_000);
+
+async function upload(as: string, mime = "image/png", bytes: Uint8Array = PNG) {
+  const signed = await t.call("POST", "/uploads", {
+    as,
+    body: { fileName: "result.png", mime, size: bytes.length, purpose: "prompt-media" },
+  });
+  expect(signed.status).toBe(200);
+  const put = await t.app.request(signed.json.uploadUrl, {
+    method: "PUT",
+    body: bytes,
+    headers: signed.json.headers,
+  });
+  expect(put.status).toBe(204);
+  return {
+    key: signed.json.key as string,
+    kind: "image" as const,
+    mime,
+    size: bytes.length,
+    width: 800,
+    height: 1000,
+  };
+}
+
+const ticket = (media: unknown[], extra: Record<string, unknown> = {}) => ({
+  kind: "image",
+  title: "Phố cổ Hội An mưa đêm",
+  promptText: "rainy night in Hội An old town, lanterns reflected in puddles, 35mm",
+  model: "flux 1.1 pro",
+  lang: "en",
+  params: { aspect: "4:5", steps: 30 },
+  seed: 42,
+  tags: ["Vietnam", "night", "rain"],
+  media,
+  publish: true,
+  ...extra,
+});
+
+describe("uploads", () => {
+  it("checks limits before signing anything", async () => {
+    const req = (body: object) => t.call("POST", "/uploads", { as: "quanghuy", body });
+    expect(
+      (await req({ fileName: "a.svg", mime: "image/svg+xml", size: 10, purpose: "prompt-media" }))
+        .status,
+    ).toBe(400);
+    const big = await req({
+      fileName: "a.png",
+      mime: "image/png",
+      size: 21 * 1024 * 1024,
+      purpose: "prompt-media",
+    });
+    expect(big.status).toBe(413);
+    expect(big.json.error.code).toBe("PAYLOAD_TOO_LARGE");
+    expect(
+      (
+        await req({
+          fileName: "a.png",
+          mime: "image/png",
+          size: 3 * 1024 * 1024,
+          purpose: "avatar",
+        })
+      ).status,
+    ).toBe(413);
+    expect(
+      (
+        await req({
+          fileName: "v.mp4",
+          mime: "video/mp4",
+          size: 99 * 1024 * 1024,
+          purpose: "prompt-media",
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await t.call("POST", "/uploads", {
+          body: { fileName: "a.png", mime: "image/png", size: 10, purpose: "avatar" },
+        })
+      ).status,
+    ).toBe(401);
+  });
+
+  it("stores the bytes behind a signed URL and serves them with the stored type", async () => {
+    const m = await upload("quanghuy");
+    const res = await t.app.request(`/api/uploads/local/${m.key}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("image/png");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(PNG);
+  });
+
+  it("refuses tampered links, wrong sizes and bytes that are not the declared type", async () => {
+    const signed = await t.call("POST", "/uploads", {
+      as: "quanghuy",
+      body: { fileName: "x.png", mime: "image/png", size: PNG.length, purpose: "prompt-media" },
+    });
+    const url = signed.json.uploadUrl as string;
+    const bad = url.replace(/sig=[^&]+/, "sig=AAAA");
+    expect((await t.app.request(bad, { method: "PUT", body: PNG })).status).toBe(403);
+    expect((await t.app.request(url, { method: "PUT", body: PNG.slice(0, 8) })).status).toBe(400);
+    const html = new TextEncoder().encode("<script>alert(1)</script>").slice(0, PNG.length);
+    expect((await t.app.request(url, { method: "PUT", body: html })).status).toBe(400);
+    expect((await t.app.request(`/api/uploads/local/${signed.json.key}`)).status).toBe(404);
+  });
+});
+
+describe("posting", () => {
+  it("saves a draft with only a title and kind, without media or the daily count", async () => {
+    const r = await t.call("POST", "/prompts", {
+      as: "lananh",
+      body: { kind: "agent", title: "Half an idea" },
+    });
+    expect(r.status).toBe(201);
+    expect(r.json).toMatchObject({ status: "draft", serial: 485, slug: "half-an-idea-485" });
+    // Publishing it needs the rest of the ticket.
+    const pub = await t.call("PATCH", `/prompts/${r.json.id}`, {
+      as: "lananh",
+      body: { publish: true },
+    });
+    expect(pub.status).toBe(400);
+    expect(pub.json.error.details.missing).toEqual(["promptText", "model", "media"]);
+  });
+
+  it("publishes a clean ticket and shows it at the top of the feed", async () => {
+    const media = [await upload("quanghuy")];
+    const r = await t.call("POST", "/prompts", { as: "quanghuy", body: ticket(media) });
+    expect(r.status).toBe(201);
+    expect(r.json.status).toBe("published");
+    const feed = await t.get("/prompts?limit=1");
+    expect(feed.json.items[0].id).toBe(r.json.id);
+    const d = await t.get(`/prompts/${r.json.slug}`);
+    expect(d.json).toMatchObject({
+      seed: 42,
+      params: { aspect: "4:5", steps: 30 },
+      tags: ["night", "rain", "vietnam"],
+    });
+    expect(d.json.media.src).toBe(`/api/uploads/local/${media[0]!.key}`);
+    // Tags are searchable at once.
+    expect((await t.get("/prompts?q=rain")).json.items[0].id).toBe(r.json.id);
+  });
+
+  it("refuses media that is not the viewer's upload, or does not match it", async () => {
+    const theirs = await upload("khanhvy");
+    expect(
+      (await t.call("POST", "/prompts", { as: "quanghuy", body: ticket([theirs]) })).status,
+    ).toBe(400);
+    const mine = await upload("quanghuy");
+    expect(
+      (await t.call("POST", "/prompts", { as: "quanghuy", body: ticket([{ ...mine, size: 999 }]) }))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await t.call("POST", "/prompts", {
+          as: "quanghuy",
+          body: ticket([{ ...mine, kind: "video", durationS: 61 }]),
+        })
+      ).status,
+    ).toBe(400);
+    expect((await t.call("POST", "/prompts", { as: "quanghuy", body: ticket([]) })).status).toBe(
+      400,
+    );
+    expect(
+      (
+        await t.call("POST", "/prompts", {
+          as: "quanghuy",
+          body: ticket([mine], { promptText: "x".repeat(20_001) }),
+        })
+      ).status,
+    ).toBe(400);
+  });
+
+  it("sends flagged prompts to review instead of the feed", async () => {
+    const media = [await upload("khanhvy")];
+    const r = await t.call("POST", "/prompts", {
+      as: "khanhvy",
+      body: ticket(media, {
+        title: "Celebrity face swap",
+        promptText: "deepfake of a famous singer",
+      }),
+    });
+    expect(r.json.status).toBe("pending_review");
+    expect((await t.get(`/prompts/${r.json.slug}`)).status).toBe(404);
+    const queue = await t.get("/admin/queue?type=flagged", "admin");
+    expect(queue.json.items.map((i: { prompt: { id: string } }) => i.prompt.id)).toContain(
+      r.json.id,
+    );
+  });
+
+  it("edits, publishes a draft, counts copies and soft-deletes", async () => {
+    const media = [await upload("thuha")];
+    const draft = await t.call("POST", "/prompts", {
+      as: "thuha",
+      body: ticket(media, { publish: false }),
+    });
+    expect(draft.json.status).toBe("draft");
+    expect(
+      (
+        await t.call("PATCH", `/prompts/${draft.json.id}`, {
+          as: "quanghuy",
+          body: { title: "Mine now" },
+        })
+      ).status,
+    ).toBe(403);
+    const pub = await t.call("PATCH", `/prompts/${draft.json.id}`, {
+      as: "thuha",
+      body: { title: "Hội An after rain", publish: true },
+    });
+    expect(pub.status).toBe(200);
+    expect(pub.json).toMatchObject({ title: "Hội An after rain", status: "published" });
+    expect(
+      (await t.call("POST", `/prompts/${draft.json.id}/copy`, { body: { translated: false } }))
+        .status,
+    ).toBe(204);
+    expect((await t.get(`/prompts/${draft.json.slug}`)).json.copyCount).toBe(1);
+    expect((await t.call("DELETE", `/prompts/${draft.json.id}`, { as: "quanghuy" })).status).toBe(
+      403,
+    );
+    expect((await t.call("DELETE", `/prompts/${draft.json.id}`, { as: "thuha" })).status).toBe(204);
+    expect((await t.get(`/prompts/${draft.json.slug}`, "thuha")).status).toBe(404);
+    expect((await t.call("POST", `/prompts/${draft.json.id}/copy`)).status).toBe(404);
+  });
+
+  it("creates a skill inline and as its own entity", async () => {
+    const media = [await upload("tuankiet")];
+    const r = await t.call("POST", "/prompts", {
+      as: "tuankiet",
+      body: ticket(media, {
+        newSkill: { name: "Rainy night LoRA", type: "lora", description: "wet streets" },
+      }),
+    });
+    const d = await t.get(`/prompts/${r.json.slug}`);
+    expect(d.json.skills).toEqual([
+      expect.objectContaining({ slug: "rainy-night-lora", type: "lora" }),
+    ]);
+    const sk = await t.call("POST", "/skills", {
+      as: "tuankiet",
+      body: { name: "Rainy night LoRA", type: "other", description: "" },
+    });
+    expect(sk.status).toBe(201);
+    expect(sk.json).toMatchObject({ slug: "rainy-night-lora-2", type: "other" });
+  });
+
+  it("allows 20 published posts per Vietnam day, then 429 daily_post_limit", async () => {
+    const author = await t.db.execute(sql`select id from profiles where handle = 'giabao'`);
+    const id = ((author as unknown as { rows?: { id: string }[] }).rows ??
+      (author as unknown as { id: string }[]))[0]!.id;
+    // 20 tickets already submitted today (Hà Nội time).
+    await t.db.insert(s.prompts).values(
+      Array.from({ length: 20 }, (_, i) => ({
+        slug: `bulk-${i}`,
+        authorId: id,
+        kind: "image" as const,
+        title: `Bulk ${i}`,
+        promptText: "x",
+        lang: "en" as const,
+        model: "m",
+        status: "published" as const,
+        submittedAt: new Date(t.now().getTime() - i * 60_000),
+        publishedAt: t.now(),
+      })),
+    );
+    const media = [await upload("giabao")];
+    // Drafts still work.
+    expect(
+      (await t.call("POST", "/prompts", { as: "giabao", body: ticket(media, { publish: false }) }))
+        .status,
+    ).toBe(201);
+    const r = await t.call("POST", "/prompts", { as: "giabao", body: ticket(media) });
+    expect(r.status).toBe(429);
+    expect(r.json.error).toMatchObject({
+      code: "RATE_LIMITED",
+      details: { reason: "daily_post_limit", limit: 20 },
+    });
+    expect(Number(r.headers.get("retry-after"))).toBeGreaterThan(0);
+    // The next Vietnam day starts at 17:00 UTC.
+    t.advance(9 * 3_600_000);
+    expect((await t.call("POST", "/prompts", { as: "giabao", body: ticket(media) })).status).toBe(
+      201,
+    );
+  });
+});
+
+describe("Turnstile", () => {
+  it("requires a valid token for posting, commenting and reporting when a secret is set", async () => {
+    const fake = (async (_url: string, init: { body: URLSearchParams }) =>
+      new Response(
+        JSON.stringify({ success: init.body.get("response") === "good" }),
+      )) as unknown as typeof fetch;
+    const api = await createTestApi({ turnstile: turnstileVerifier("secret", fake) });
+    const id = "00000000-0000-4000-8000-000000000476";
+    const noToken = await api.call("POST", `/prompts/${id}/comments`, {
+      as: "quanghuy",
+      body: { body: "hi" },
+    });
+    expect(noToken.status).toBe(403);
+    expect(noToken.json.error.details.reason).toBe("turnstile");
+    expect(
+      (
+        await api.call("POST", `/prompts/${id}/comments`, {
+          as: "quanghuy",
+          body: { body: "hi", turnstileToken: "bad" },
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await api.call("POST", `/prompts/${id}/comments`, {
+          as: "quanghuy",
+          body: { body: "hi", turnstileToken: "good" },
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await api.call("POST", `/prompts/${id}/report`, {
+          as: "quanghuy",
+          body: { reason: "spam" },
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (await api.call("POST", "/prompts", { as: "quanghuy", body: { kind: "image", title: "x" } }))
+        .status,
+    ).toBe(403);
+  }, 30_000);
+});

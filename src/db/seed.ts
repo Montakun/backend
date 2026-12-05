@@ -193,7 +193,7 @@ export async function seedDatabase(db: Db, now = new Date()): Promise<boolean> {
     })),
   );
 
-  // The serial sequence continues after the seed (next ticket: Nº 000483).
+  // The serial sequence continues after the seed (the two unpublished tickets below take 483, 484).
   await db.execute(sql`select setval('ticket_serial_seq', ${SEED_LATEST_SERIAL})`);
 
   // @minhthu's unpublished work: a draft and a ticket waiting for review.
@@ -471,7 +471,7 @@ export async function seedDatabase(db: Db, now = new Date()): Promise<boolean> {
       userId: uid("minhthu"),
       kind: "like_milestone",
       promptId: pid("terraces"),
-      payload: { milestone: 200, credit: 100 },
+      payload: { milestone: 200 },
       createdAt: ago(15 * DAY),
     },
   ]);

@@ -1,34 +1,23 @@
-import { PGlite } from "@electric-sql/pglite";
-import { unaccent } from "@electric-sql/pglite/contrib/unaccent";
-import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import type { Database } from "./client";
+import { createTestDb } from "../test/db";
 
 /**
- * Applies every file in supabase/migrations to an in-memory Postgres (PGlite) with a stub of
- * Supabase's auth schema, then checks the rules that protect money-like data.
+ * Applies supabase/bootstrap.sql and every file in supabase/migrations to an in-memory
+ * Postgres (PGlite), then checks the rules that protect money-like data.
  * No Docker or Supabase project needed, so it runs in CI.
  */
-const dir = join(dirname(fileURLToPath(import.meta.url)), "../../supabase/migrations");
 const UID = "11111111-1111-1111-1111-111111111111";
-let db: PGlite;
+let database: Database;
+const db = {
+  query: <T>(q: string, p?: unknown[]) => database.query<T>(q, p).then((rows) => ({ rows })),
+  exec: (q: string) => database.exec(q),
+};
 
 beforeAll(async () => {
-  db = new PGlite({ extensions: { unaccent } });
+  database = await createTestDb({ seed: false });
   await db.exec(`
-    create schema extensions; create schema auth;
-    create role anon; create role authenticated; create role service_role;
-    create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb);
-    create function auth.uid() returns uuid language sql stable as
-      $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
-  `);
-  for (const f of readdirSync(dir)
-    .filter((f) => f.endsWith(".sql"))
-    .sort())
-    await db.exec(readFileSync(join(dir, f), "utf8").replaceAll("--> statement-breakpoint", ""));
-  await db.exec(`
-    insert into auth.users values ('${UID}', 'minh.thu@example.com', '{"full_name":"Minh Thư"}');
+    insert into auth.users (id, email, raw_user_meta_data) values ('${UID}', 'minh.thu@example.com', '{"full_name":"Minh Thư"}');
     insert into prompts (slug, author_id, kind, title, prompt_text, lang, model, status, published_at)
     values ('pho-1', '${UID}', 'video', 'Bát phở', 'Bát phở bốc khói', 'vi', 'kling', 'published', now());
     set request.jwt.claim.sub = '${UID}';
@@ -72,6 +61,20 @@ describe("supabase migrations", () => {
     );
     const { rows } = await db.query("select available, pending from credit_balances");
     expect(rows).toEqual([{ available: 20, pending: 0 }]);
+  });
+
+  it("re-indexes a prompt when its tags change", async () => {
+    await db.exec(`insert into tags (name) values ('noodle-soup');
+      insert into prompt_tags (prompt_id, tag_id) select p.id, t.id from prompts p, tags t;`);
+    const { rows } = await db.query(
+      "select 1 from prompts where search_tsv @@ to_tsquery('simple', 'noodle:*')",
+    );
+    expect(rows).toHaveLength(1);
+  });
+
+  it("is idempotent: a second run applies nothing", async () => {
+    const { applyMigrations } = await import("./migrate");
+    expect(await applyMigrations(database)).toEqual([]);
   });
 
   it("turns on RLS for every public table", async () => {
