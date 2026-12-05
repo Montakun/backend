@@ -8,6 +8,13 @@
       "when": 1796395492923,
       "tag": "20261204144452_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796443234888,
+      "tag": "20261205040034_prompts_mvp",
+      "breakpoints": true
     }
   ]
 }

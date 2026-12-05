@@ -13,6 +13,9 @@ import {
   parseSerial,
   rewardIdempotencyKey,
   vnDay,
+  vnDayStart,
+  vnMonth,
+  vnWeekStart,
 } from "./index";
 
 describe("serial", () => {
@@ -96,6 +99,20 @@ describe("time", () => {
   it("uses the Vietnam day boundary (17:00 UTC)", () => {
     expect(vnDay(new Date("2026-12-07T16:59:00Z"))).toBe("2026-12-07");
     expect(vnDay(new Date("2026-12-07T17:00:00Z"))).toBe("2026-12-08");
+  });
+  it("starts days, weeks and months in Hà Nội time", () => {
+    expect(vnDayStart(new Date("2026-12-04T09:00:00Z")).toISOString()).toBe(
+      "2026-12-03T17:00:00.000Z",
+    );
+    // Friday 4 Dec 2026 → Monday 30 Nov 00:00 +07
+    expect(vnWeekStart(new Date("2026-12-04T09:00:00Z")).toISOString()).toBe(
+      "2026-11-29T17:00:00.000Z",
+    );
+    // Sunday 23:30 in Hà Nội still belongs to that week
+    expect(vnWeekStart(new Date("2026-12-06T16:30:00Z")).toISOString()).toBe(
+      "2026-11-29T17:00:00.000Z",
+    );
+    expect(vnMonth(new Date("2026-11-30T18:00:00Z"))).toBe("2026-12");
   });
   it("numbers ISO weeks", () => {
     expect(isoWeek(new Date("2026-12-04T12:00:00Z"))).toBe(49);

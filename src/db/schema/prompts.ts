@@ -27,7 +27,7 @@ export const promptStatus = pgEnum("prompt_status", [
 ]);
 export const promptLicense = pgEnum("prompt_license", ["cc-by-4.0", "cc0", "custom"]);
 export const mediaKind = pgEnum("media_kind", ["image", "video", "screenshot"]);
-export const skillKind = pgEnum("skill_kind", ["workflow", "skill_md", "lora", "tool"]);
+export const skillKind = pgEnum("skill_kind", ["workflow", "skill_md", "lora", "tool", "other"]);
 
 /** CSDL §12. Readable by anyone when status = published (RLS). */
 export const prompts = pgTable(
@@ -59,11 +59,22 @@ export const prompts = pgTable(
       .notNull()
       .default(sql`'{}'::jsonb`),
     license: promptLicense("license").notNull().default("cc-by-4.0"),
+    /** Generation seed, when the author gave one. */
+    seed: bigint("seed", { mode: "number" }),
     remixOf: uuid("remix_of"),
     status: promptStatus("status").notNull().default("draft"),
     likeCount: integer("like_count").notNull().default(0),
     validLikeScore: real("valid_like_score").notNull().default(0),
     copyCount: integer("copy_count").notNull().default(0),
+    commentCount: integer("comment_count").notNull().default(0),
+    saveCount: integer("save_count").notNull().default(0),
+    /** Automatic moderation findings at publish time (keyword list today, NSFW/phash later). */
+    moderationFlags: jsonb("moderation_flags")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    /** First time the author asked to publish; counts toward the 20 posts per day limit. */
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
     remixCount: integer("remix_count").notNull().default(0),
     searchTsv: tsvector("search_tsv"),
     publishedAt: timestamp("published_at", { withTimezone: true }),
@@ -74,6 +85,7 @@ export const prompts = pgTable(
     index("prompts_feed_idx").on(t.status, t.publishedAt.desc(), t.id),
     index("prompts_author_idx").on(t.authorId, t.createdAt),
     index("prompts_search_idx").using("gin", t.searchTsv),
+    index("prompts_submitted_idx").on(t.authorId, t.submittedAt),
   ],
 );
 
@@ -88,6 +100,8 @@ export const promptMedia = pgTable(
     position: integer("position").notNull().default(0),
     kind: mediaKind("kind").notNull(),
     storageKey: text("storage_key").notNull(),
+    mime: text("mime"),
+    posterKey: text("poster_key"),
     variants: jsonb("variants")
       .$type<Record<string, string>>()
       .notNull()

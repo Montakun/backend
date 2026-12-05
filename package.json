@@ -22,16 +22,15 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1184.0",
     "@aws-sdk/s3-request-presigner": "^3.1184.0",
+    "@electric-sql/pglite": "0.6.1",
     "@hono/node-server": "^2.1.11",
-    "@supabase/ssr": "^0.12.7",
-    "@supabase/supabase-js": "^2.120.0",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",
+    "jose": "^6.2.19",
     "postgres": "^3.4.7",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.6.1",
     "@eslint/js": "^9.39.0",
     "@types/node": "^24.10.0",
     "drizzle-kit": "^0.31.11",

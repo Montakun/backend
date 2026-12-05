@@ -4,7 +4,7 @@ import { defineConfig } from "drizzle-kit";
 // applies them together with the hand-written RLS migration.
 export default defineConfig({
   dialect: "postgresql",
-  schema: "./src/schema/index.ts",
+  schema: "./src/db/schema/index.ts",
   out: "./supabase/migrations",
   migrations: { prefix: "supabase" },
   schemaFilter: ["public"],

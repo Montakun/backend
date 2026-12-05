@@ -1,8 +1,8 @@
-import { detectPromptLang, type PromptKind } from "../../shared/core";
+import { detectPromptLang, type PromptKind } from "../shared/core";
 
 /**
  * Seed tickets ported from prototype v3 (design/montaku-prompts/prototype-v3). Images are
- * real generations kept in public/seed. Used by the mock repository and by `pnpm db:seed` later.
+ * real generations served by the frontend under /seed/*.jpg. Inserted by src/db/seed.ts.
  */
 export interface SeedRow {
   kind: PromptKind;
@@ -20,6 +20,7 @@ export interface SeedRow {
   spec: { aspect?: string; seconds?: number; label?: string };
   duration?: string;
   wide?: boolean;
+  tags: string[];
 }
 
 export const SEED: SeedRow[] = [
@@ -36,6 +37,7 @@ export const SEED: SeedRow[] = [
     handle: "minhthu",
     likes: 2841,
     img: "terraces",
+    tags: ["vietnam", "landscape", "drone"],
     width: 720,
     height: 1290,
     spec: { aspect: "9:16", seconds: 8 },
@@ -54,6 +56,7 @@ export const SEED: SeedRow[] = [
     handle: "quanghuy",
     likes: 1932,
     img: "lantern",
+    tags: ["vietnam", "portrait", "night"],
     width: 720,
     height: 893,
     spec: { aspect: "4:5" },
@@ -71,6 +74,7 @@ export const SEED: SeedRow[] = [
     handle: "lananh",
     likes: 1204,
     img: "tiktok",
+    tags: ["marketing", "tiktok", "script"],
     width: 720,
     height: 720,
     spec: { label: "system prompt" },
@@ -88,6 +92,7 @@ export const SEED: SeedRow[] = [
     handle: "ducanh",
     likes: 866,
     img: "landing",
+    tags: ["landing-page", "education"],
     width: 720,
     height: 960,
     spec: { label: "next.js" },
@@ -104,6 +109,7 @@ export const SEED: SeedRow[] = [
     handle: "thuha",
     likes: 2096,
     img: "aodai",
+    tags: ["vietnam", "street", "fashion"],
     width: 720,
     height: 401,
     spec: { aspect: "16:9", seconds: 5 },
@@ -123,6 +129,7 @@ export const SEED: SeedRow[] = [
     handle: "khanhvy",
     likes: 3310,
     img: "diorama",
+    tags: ["vietnam", "isometric", "cafe"],
     width: 720,
     height: 720,
     spec: { aspect: "1:1" },
@@ -140,6 +147,7 @@ export const SEED: SeedRow[] = [
     handle: "baongoc",
     likes: 1577,
     img: "pho",
+    tags: ["food", "vietnam", "loop"],
     width: 720,
     height: 1290,
     spec: { aspect: "9:16", seconds: 6 },
@@ -157,6 +165,7 @@ export const SEED: SeedRow[] = [
     handle: "tuankiet",
     likes: 742,
     img: "fisherman",
+    tags: ["portrait", "vietnam"],
     width: 720,
     height: 1073,
     spec: { aspect: "2:3" },
@@ -174,6 +183,7 @@ export const SEED: SeedRow[] = [
     handle: "hoangnam",
     likes: 538,
     img: "clip",
+    tags: ["livestream", "video-editing"],
     width: 720,
     height: 540,
     spec: { label: "skill" },
@@ -191,6 +201,7 @@ export const SEED: SeedRow[] = [
     handle: "giabao",
     likes: 1120,
     img: "dalat",
+    tags: ["poster", "music", "typography"],
     width: 720,
     height: 964,
     spec: { aspect: "3:4" },
@@ -207,6 +218,7 @@ export const SEED: SeedRow[] = [
     handle: "vanloc",
     likes: 987,
     img: "cairang",
+    tags: ["vietnam", "timelapse", "market"],
     width: 720,
     height: 1290,
     spec: { aspect: "16:9", seconds: 8 },
@@ -225,6 +237,7 @@ export const SEED: SeedRow[] = [
     handle: "maiphuong",
     likes: 455,
     img: "calo",
+    tags: ["food", "health", "react"],
     width: 720,
     height: 900,
     spec: { label: "react" },
@@ -241,6 +254,7 @@ export const SEED: SeedRow[] = [
     handle: "phuonglinh",
     likes: 2650,
     img: "banhmi",
+    tags: ["food", "sticker", "mascot"],
     width: 720,
     height: 720,
     spec: { aspect: "1:1" },
@@ -256,6 +270,7 @@ export const SEED: SeedRow[] = [
     handle: "ngochan",
     likes: 1349,
     img: "lotus",
+    tags: ["macro", "nature"],
     width: 720,
     height: 893,
     spec: { aspect: "4:5" },
@@ -272,6 +287,7 @@ export const SEED: SeedRow[] = [
     handle: "trongtin",
     likes: 612,
     img: "agentfb",
+    tags: ["automation", "facebook", "rss"],
     width: 720,
     height: 540,
     spec: { label: "n8n" },
