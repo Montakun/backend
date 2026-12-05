@@ -34,7 +34,7 @@ export default tseslint.config(
         "error",
         {
           selector:
-            "MemberExpression[object.object.name='process'][object.property.name='env'][property.name=/^(SUPABASE_SERVICE_ROLE_KEY|R2_SECRET_ACCESS_KEY|FAL_KEY|GEMINI_API_KEY|XAI_API_KEY|CRON_SECRET|FAL_WEBHOOK_SECRET)$/]",
+            "MemberExpression[object.object.name='process'][object.property.name='env'][property.name=/^(SUPABASE_SERVICE_ROLE_KEY|R2_SECRET_ACCESS_KEY|FAL_KEY|GEMINI_API_KEY|XAI_API_KEY|CRON_SECRET|FAL_WEBHOOK_SECRET|SUPABASE_JWT_SECRET|SESSION_SECRET|UPLOAD_SIGNING_SECRET|TURNSTILE_SECRET_KEY|UPSTASH_REDIS_REST_TOKEN)$/]",
           message: "Read server secrets only in backend/src/env.ts.",
         },
       ],

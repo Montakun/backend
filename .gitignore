@@ -16,3 +16,7 @@ supabase/.temp/
 .DS_Store
 *.log
 .idea/
+
+# local data
+.uploads/
+.pglite/

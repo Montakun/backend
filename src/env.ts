@@ -4,27 +4,79 @@ import { z } from "zod";
  * Backend environment, validated once. Secrets are read here and nowhere else
  * (ESLint blocks process.env.<SECRET> in every other file).
  */
+const optionalString = z
+  .string()
+  .optional()
+  .transform((v) => (v ? v : undefined));
+const flag = z
+  .string()
+  .optional()
+  .transform((v) => v === "1" || v === "true");
+
 const schema = z
   .object({
-    DATA_SOURCE: z.enum(["mock", "supabase"]).default("mock"),
-    /** Mock mode only: pretend the seed author "minhthu" is signed in, to preview owner-only UI. */
-    MOCK_VIEWER: z.enum(["0", "1"]).default("0"),
-    NEXT_PUBLIC_SUPABASE_URL: z.url().optional(),
-    NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().min(1).optional(),
-    SUPABASE_SERVICE_ROLE_KEY: z.string().min(1).optional(),
+    NODE_ENV: z.string().default("development"),
+    /** Unset → PGlite in process (migrations + seed at start). Set → real Postgres. */
+    DATABASE_URL: optionalString,
+    /** PGlite only: keep the database in this folder between restarts (default: in memory). */
+    PGLITE_DATA_DIR: optionalString,
+    /** Postgres only: apply supabase/bootstrap.sql + migrations at start. */
+    DB_MIGRATE: flag,
+    /** Postgres only: insert the seed at start if it is missing. */
+    SEED: flag,
+    /** dev (default unless NODE_ENV=production) | supabase */
+    AUTH_MODE: z.enum(["dev", "supabase"]).optional(),
+    ALLOW_DEV_AUTH: flag,
+    /** Signs the dev session cookie. Any string works locally. */
+    SESSION_SECRET: optionalString,
+    NEXT_PUBLIC_SUPABASE_URL: z
+      .url()
+      .optional()
+      .or(z.literal("").transform(() => undefined)),
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: optionalString,
+    SUPABASE_SERVICE_ROLE_KEY: optionalString,
+    /** HS256 secret of the Supabase project; without it the backend uses the project JWKS. */
+    SUPABASE_JWT_SECRET: optionalString,
     VIDEO_PROVIDER: z.string().default("mock"),
-    CRON_SECRET: z.string().min(16).optional(),
+    CRON_SECRET: z
+      .string()
+      .min(16)
+      .optional()
+      .or(z.literal("").transform(() => undefined)),
+    TURNSTILE_SECRET_KEY: optionalString,
+    UPSTASH_REDIS_REST_URL: optionalString,
+    UPSTASH_REDIS_REST_TOKEN: optionalString,
+    /** Mutations per viewer (or IP) per minute. */
+    RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(120),
+    R2_ACCOUNT_ID: optionalString,
+    R2_ACCESS_KEY_ID: optionalString,
+    R2_SECRET_ACCESS_KEY: optionalString,
+    R2_BUCKET: optionalString,
+    R2_PUBLIC_BASE_URL: optionalString,
+    /** Local upload storage when R2 is not set. */
+    UPLOAD_DIR: z.string().default("./.uploads"),
+    /** HMAC key for local upload URLs; defaults to SESSION_SECRET or a dev value. */
+    UPLOAD_SIGNING_SECRET: optionalString,
   })
+  .transform((env) => ({
+    ...env,
+    AUTH_MODE: env.AUTH_MODE ?? (env.NODE_ENV === "production" ? "supabase" : "dev"),
+  }))
   .superRefine((env, ctx) => {
-    if (
-      env.DATA_SOURCE === "supabase" &&
-      (!env.NEXT_PUBLIC_SUPABASE_URL || !env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
-    )
+    const prod = env.NODE_ENV === "production";
+    if (env.AUTH_MODE === "dev" && prod && !env.ALLOW_DEV_AUTH)
       ctx.addIssue({
         code: "custom",
         message:
-          "DATA_SOURCE=supabase needs NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY",
+          "AUTH_MODE=dev is refused when NODE_ENV=production (set ALLOW_DEV_AUTH=1 for demos)",
       });
+    if (env.AUTH_MODE === "supabase" && !env.SUPABASE_JWT_SECRET && !env.NEXT_PUBLIC_SUPABASE_URL)
+      ctx.addIssue({
+        code: "custom",
+        message: "AUTH_MODE=supabase needs SUPABASE_JWT_SECRET or NEXT_PUBLIC_SUPABASE_URL (JWKS)",
+      });
+    if (prod && !env.SESSION_SECRET && env.AUTH_MODE === "dev")
+      ctx.addIssue({ code: "custom", message: "Set SESSION_SECRET in production" });
   });
 
 export type BackendEnv = z.infer<typeof schema>;
@@ -36,9 +88,20 @@ export function backendEnv(source: Record<string, string | undefined> = process.
   return cached;
 }
 
-/** Public Supabase settings, or null when Supabase is not set up (mock mode). */
-export function supabaseConfig(env: BackendEnv = backendEnv()) {
-  const url = env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  return url && key ? { url, key } : null;
+const DEV_SECRET = "montaku-dev-only-secret-do-not-use-in-production";
+export const sessionSecret = (env: BackendEnv) => env.SESSION_SECRET ?? DEV_SECRET;
+export const uploadSecret = (env: BackendEnv) =>
+  env.UPLOAD_SIGNING_SECRET ?? env.SESSION_SECRET ?? DEV_SECRET;
+
+/** R2 settings, or null when R2 is not set up (local disk storage). */
+export function r2Config(env: BackendEnv) {
+  const { R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET } = env;
+  if (!R2_ACCOUNT_ID || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY || !R2_BUCKET) return null;
+  return {
+    accountId: R2_ACCOUNT_ID,
+    accessKeyId: R2_ACCESS_KEY_ID,
+    secretAccessKey: R2_SECRET_ACCESS_KEY,
+    bucket: R2_BUCKET,
+    publicBaseUrl: env.R2_PUBLIC_BASE_URL ?? "",
+  };
 }
