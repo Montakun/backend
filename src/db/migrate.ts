@@ -36,7 +36,7 @@ export function migrationFiles(dir = supabaseDir()) {
 /**
  * bootstrap.sql, then every migration not yet recorded in supabase_migrations.schema_migrations
  * (the table the Supabase CLI writes, so a project pushed with `supabase db push` is skipped).
- * Each file runs on its own, so enum values added in one file can be used by the next.
+ * Each file runs in its own transaction, so enum values added in one file can be used by the next.
  */
 export async function applyMigrations(database: Database, dir = supabaseDir()): Promise<string[]> {
   await database.exec(readFileSync(join(dir, "bootstrap.sql"), "utf8"));
@@ -50,16 +50,17 @@ export async function applyMigrations(database: Database, dir = supabaseDir()): 
   const ran: string[] = [];
   for (const m of migrationFiles(dir)) {
     if (applied.has(m.version)) continue;
+    // The migration and its record commit together: a failed file leaves no trace and reruns.
+    // version/name come from our own file names (digits and [a-z0-9_]), checked below.
+    if (!/^\d+$/.test(m.version) || !/^[\w-]+$/.test(m.name))
+      throw new Error(`Unexpected migration file name ${m.version}_${m.name}`);
     try {
-      await database.exec(`begin;\n${m.sql}\ncommit;`);
+      await database.execInTransaction(
+        `${m.sql}\n;insert into supabase_migrations.schema_migrations (version, name) values ('${m.version}', '${m.name}');`,
+      );
     } catch (e) {
-      await database.exec("rollback;").catch(() => {});
       throw new Error(`Migration ${m.version}_${m.name} failed: ${(e as Error).message}`);
     }
-    await database.query(
-      "insert into supabase_migrations.schema_migrations (version, name) values ($1, $2)",
-      [m.version, m.name],
-    );
     ran.push(m.version);
   }
   return ran;

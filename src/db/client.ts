@@ -13,8 +13,13 @@ export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
 export interface Database {
   db: Db;
   kind: "pglite" | "postgres";
-  /** Runs a multi-statement SQL script (migrations, bootstrap). */
+  /** Runs a multi-statement SQL script (bootstrap, tests). Must not contain BEGIN/COMMIT. */
   exec(sqlText: string): Promise<void>;
+  /**
+   * Runs a multi-statement SQL script inside one transaction on one connection (migrations).
+   * postgres-js refuses a bare BEGIN on a pool, so transactions always go through here.
+   */
+  execInTransaction(sqlText: string): Promise<void>;
   /** Plain query returning rows, for the migration runner. */
   query<T>(sqlText: string, params?: unknown[]): Promise<T[]>;
   close(): Promise<void>;
@@ -28,6 +33,11 @@ export async function openPglite(dataDir?: string): Promise<Database> {
     kind: "pglite",
     exec: async (s) => {
       await client.exec(s);
+    },
+    execInTransaction: async (s) => {
+      await client.transaction(async (tx) => {
+        await tx.exec(s);
+      });
     },
     query: async <T>(s: string, p?: unknown[]) => (await client.query<T>(s, p)).rows,
     close: () => client.close(),
@@ -45,6 +55,11 @@ export function openPostgres(url: string): Database {
     kind: "postgres",
     exec: async (s) => {
       await client.unsafe(s).simple();
+    },
+    execInTransaction: async (s) => {
+      await client.begin(async (tx) => {
+        await tx.unsafe(s).simple();
+      });
     },
     query: async <T>(s: string, p?: unknown[]) =>
       (await client.unsafe(s, (p ?? []) as never[])) as unknown as T[],

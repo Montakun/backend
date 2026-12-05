@@ -1,5 +1,9 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import type { Database } from "./client";
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openPglite, type Database } from "./client";
+import { applyMigrations, supabaseDir } from "./migrate";
 import { createTestDb } from "../test/db";
 
 /**
@@ -83,4 +87,31 @@ describe("supabase migrations", () => {
     );
     expect(rows).toEqual([]);
   });
+});
+
+describe("migration runner", () => {
+  it("commits a migration and its record together: a failing file leaves nothing behind", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "montaku-migrations-"));
+    mkdirSync(join(dir, "migrations"));
+    copyFileSync(join(supabaseDir(), "bootstrap.sql"), join(dir, "bootstrap.sql"));
+    writeFileSync(join(dir, "migrations", "20990101000000_ok.sql"), "create table ok_t (id int);");
+    writeFileSync(
+      join(dir, "migrations", "20990102000000_broken.sql"),
+      "create table half_t (id int);\n--> statement-breakpoint\nselect * from no_such_table;",
+    );
+    const fresh = await openPglite();
+    try {
+      await expect(applyMigrations(fresh, dir)).rejects.toThrow(/20990102000000_broken/);
+      const recorded = await fresh.query<{ version: string }>(
+        "select version from supabase_migrations.schema_migrations order by version",
+      );
+      expect(recorded.map((r) => r.version)).toEqual(["20990101000000"]);
+      const tables = await fresh.query<{ t: string | null }>(
+        "select to_regclass('ok_t')::text as t union all select to_regclass('half_t')::text",
+      );
+      expect(tables.map((r) => r.t)).toEqual(["ok_t", null]);
+    } finally {
+      await fresh.close();
+    }
+  }, 30_000);
 });
