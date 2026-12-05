@@ -1,67 +1,115 @@
-import { promptKindSchema } from "../../shared/core";
 import { Hono } from "hono";
 import { z } from "zod";
-import { apiError, type AppEnv } from "../../http/types";
-
-const feedQuery = z.object({
-  kind: promptKindSchema.optional(),
-  q: z.string().trim().max(200).optional(),
-  cursor: z.string().max(200).optional(),
-  limit: z.coerce.number().int().min(1).max(60).default(30),
-});
-const likeBody = z.object({ dwellMs: z.number().min(0).max(86_400_000).default(0) });
+import {
+  body,
+  cacheFor,
+  noStore,
+  query,
+  requireTurnstile,
+  requireUser,
+  uuidParam,
+} from "../../http/helpers";
+import { ApiError, type AppEnv } from "../../http/types";
+import { publicCard } from "./cards";
+import {
+  cardPage,
+  createPrompt,
+  createPromptSchema,
+  deletePrompt,
+  detail,
+  feed,
+  feedQuerySchema,
+  latestSerial,
+  models,
+  recordCopy,
+  updatePrompt,
+  updatePromptSchema,
+} from "./service";
+import {
+  createSkill,
+  listSkills,
+  newSkillSchema,
+  skillById,
+  skillBySlug,
+  skillPromptsWhere,
+  skillsQuery,
+} from "./skills";
+import type { Db } from "../../db";
 
 export const promptRoutes = new Hono<AppEnv>()
-  /** GET /api/prompts: public feed page, cursor-paginated (infinite scroll). */
+  /** GET /api/prompts: feed tabs new | top-week | following, filters, search, cursor. */
   .get("/", async (c) => {
-    const parsed = feedQuery.safeParse(c.req.query());
-    if (!parsed.success)
-      return apiError(c, 400, "BAD_REQUEST", "Invalid query", z.treeifyError(parsed.error));
-    const s = c.get("services");
-    const viewer = await s.viewer();
-    const page = await s.prompts.feed({ ...parsed.data, viewerId: viewer?.id });
-    c.header("Cache-Control", viewer ? "private, no-store" : "public, s-maxage=30");
+    const q = query(c, feedQuerySchema);
+    const page = await feed(c.get("deps"), c.get("user"), q);
+    cacheFor(c);
     return c.json(page);
   })
-  /** GET /api/prompts/latest-serial: the newest ticket number, for the header lockup. */
   .get("/latest-serial", async (c) => {
-    c.header("Cache-Control", "public, s-maxage=30");
-    return c.json({ serial: await c.get("services").prompts.latestSerial() });
+    cacheFor(c);
+    return c.json({ serial: await latestSerial(c.get("deps").db) });
   })
-  /**
-   * GET /api/prompts/:slug: one ticket. The owner also gets `creditEarned`;
-   * that response is private and never cached (NFR-UI-08).
-   */
+  .get("/models", async (c) => {
+    cacheFor(c, 300);
+    return c.json(await models(c.get("deps").db));
+  })
+  /** GET /api/prompts/:slug: detail; drafts only for their author; creditEarned only for the owner. */
   .get("/:slug", async (c) => {
-    const s = c.get("services");
-    const viewer = await s.viewer();
-    const ticket = await s.prompts.bySlug(c.req.param("slug"), viewer?.id);
-    if (!ticket) return apiError(c, 404, "NOT_FOUND", "No such ticket");
-    const isOwner = viewer?.id === ticket.author.id;
-    c.header("Cache-Control", viewer ? "private, no-store" : "public, s-maxage=30");
-    return c.json(
-      isOwner
-        ? { ...ticket, creditEarned: await s.prompts.creditEarnedBy(ticket.id, viewer.id) }
-        : ticket,
-    );
+    const user = c.get("user");
+    const d = await detail(c.get("deps"), user, { slug: c.req.param("slug") });
+    if (!d) throw new ApiError(404, "NOT_FOUND", "No such ticket");
+    if (d.status !== "published") noStore(c);
+    else cacheFor(c);
+    return c.json(d);
   })
-  /** POST /api/prompts/:id/like toggles the viewer's like. Weight is scored later by a job. */
-  .post("/:id/like", async (c) => {
-    const s = c.get("services");
-    const viewer = await s.viewer();
-    if (!viewer) return apiError(c, 401, "UNAUTHENTICATED", "Sign in to like tickets");
-    const parsed = likeBody.safeParse(await c.req.json().catch(() => ({})));
-    if (!parsed.success) return apiError(c, 400, "BAD_REQUEST", "Invalid body");
-    try {
-      return c.json(await s.prompts.toggleLike(c.req.param("id"), viewer.id, parsed.data.dwellMs));
-    } catch (e) {
-      if (e instanceof Error && e.message === "NOT_FOUND")
-        return apiError(c, 404, "NOT_FOUND", "No such ticket");
-      throw e;
-    }
+  .post("/", async (c) => {
+    const user = requireUser(c);
+    const input = await body(c, createPromptSchema);
+    await requireTurnstile(c, input.turnstileToken);
+    return c.json(await createPrompt(c.get("deps"), user, input), 201);
   })
-  /** POST /api/prompts/:id/copy counts a copy (analytics event copy_prompt). Anonymous allowed. */
-  .post("/:id/copy", async (c) => {
-    await c.get("services").prompts.recordCopy(c.req.param("id"));
+  .patch("/:id", async (c) => {
+    const user = requireUser(c);
+    const input = await body(c, updatePromptSchema);
+    noStore(c);
+    return c.json(await updatePrompt(c.get("deps"), user, uuidParam(c), input));
+  })
+  .delete("/:id", async (c) => {
+    const user = requireUser(c);
+    await deletePrompt(c.get("deps"), user, uuidParam(c));
     return c.body(null, 204);
+  })
+  /** POST /api/prompts/:id/copy: counts a copy; anonymous allowed. */
+  .post("/:id/copy", async (c) => {
+    await body(c, z.object({ translated: z.boolean().optional() }));
+    await recordCopy(c.get("deps"), uuidParam(c));
+    return c.body(null, 204);
+  });
+
+export const skillRoutes = new Hono<AppEnv>()
+  .get("/", async (c) => {
+    const page = await listSkills(c.get("deps"), query(c, skillsQuery));
+    cacheFor(c);
+    return c.json(page);
+  })
+  .get("/:slug", async (c) => {
+    const deps = c.get("deps");
+    const skill = await skillBySlug(deps, c.req.param("slug"));
+    if (!skill) throw new ApiError(404, "NOT_FOUND", "No such skill");
+    const q = query(
+      c,
+      z.object({
+        cursor: z.string().max(500).optional(),
+        limit: z.coerce.number().int().min(1).max(60).default(30),
+      }),
+    );
+    const prompts = await cardPage(deps, c.get("user"), skillPromptsWhere(skill.id), q);
+    cacheFor(c);
+    return c.json({ skill, prompts: { ...prompts, items: prompts.items.map(publicCard) } });
+  })
+  .post("/", async (c) => {
+    const user = requireUser(c);
+    const deps = c.get("deps");
+    const input = await body(c, newSkillSchema);
+    const row = await createSkill(deps, deps.db as Db, user, input);
+    return c.json(await skillById(deps, row.id), 201);
   });

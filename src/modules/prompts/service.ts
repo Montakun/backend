@@ -1,0 +1,771 @@
+import { and, asc, desc, eq, gte, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import { z } from "zod";
+import { rowsOf, schema as s, type Db } from "../../db";
+import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
+import { decodeCursor, encodeCursor } from "../../http/helpers";
+import {
+  detectPromptLang,
+  foldDiacritics,
+  LIMITS,
+  PROMPT_LICENSES,
+  promptKindSchema,
+  promptLangSchema,
+  vnDayStart,
+  vnWeekStart,
+  type PromptLang,
+} from "../../shared/core";
+import { loadSettings } from "../settings";
+import { logModerationAction } from "../moderation";
+import { slugify } from "../../db/seed-data";
+import {
+  buildCards,
+  cardColumns,
+  cardsByIds,
+  isPublic,
+  publicCard,
+  toMedia,
+  type Card,
+  type CardRow,
+  type CardWithStatus,
+  type Media,
+} from "./cards";
+import { createSkill, skillTypeOut, newSkillSchema, type SkillChip } from "./skills";
+
+// ---------------------------------------------------------------------------
+// Feed
+// ---------------------------------------------------------------------------
+export const feedQuerySchema = z.object({
+  tab: z.enum(["new", "top-week", "following"]).default("new"),
+  kind: promptKindSchema.optional(),
+  model: z.string().trim().min(1).max(80).optional(),
+  lang: promptLangSchema.optional(),
+  q: z.string().trim().max(200).optional(),
+  cursor: z.string().max(500).optional(),
+  limit: z.coerce.number().int().min(1).max(60).default(30),
+});
+export type FeedQuery = z.infer<typeof feedQuerySchema>;
+
+/**
+ * Folds a search box into a prefix tsquery over search_tsv (unaccent, simple config):
+ * "Phở bò" → "pho:* & bo:*". Returns null when nothing searchable is left.
+ */
+export function toTsQuery(q: string): string | null {
+  const words = foldDiacritics(q)
+    .toLowerCase()
+    .match(/[\p{L}\p{N}]+/gu)
+    ?.slice(0, 8);
+  return words?.length ? words.map((w) => `${w}:*`).join(" & ") : null;
+}
+
+const weekScore = (since: Date) =>
+  sql<string>`coalesce((select round(sum(l.weight)::numeric, 4) from likes l
+    where l.prompt_id = ${s.prompts.id} and l.weight is not null
+      and l.created_at >= ${since.toISOString()}::timestamptz), 0)::text`;
+
+export async function feed(deps: AppDeps, viewer: SessionUser | null, q: FeedQuery) {
+  const { db } = deps;
+  const conds: SQL[] = [isPublic()];
+  if (q.kind) conds.push(eq(s.prompts.kind, q.kind));
+  if (q.lang) conds.push(eq(s.prompts.lang, q.lang));
+  if (q.model) conds.push(sql`lower(${s.prompts.model}) = lower(${q.model})`);
+  if (q.q) {
+    const ts = toTsQuery(q.q);
+    if (ts) conds.push(sql`${s.prompts.searchTsv} @@ to_tsquery('simple', ${ts})`);
+  }
+  if (q.tab === "following") {
+    if (!viewer) throw new ApiError(401, "UNAUTHENTICATED", "Sign in to see who you follow");
+    conds.push(
+      sql`${s.prompts.authorId} in (select followee_id from follows where follower_id = ${viewer.id})`,
+    );
+  }
+  const score = weekScore(vnWeekStart(deps.now()));
+  const ts = sql<string>`${s.prompts.publishedAt}::text`;
+  if (q.tab === "top-week") {
+    const c = decodeCursor(q.cursor, 3);
+    if (c)
+      conds.push(
+        sql`(${score}::numeric, ${s.prompts.publishedAt}, ${s.prompts.id}) < (${String(c[0])}::numeric, ${String(c[1])}::timestamptz, ${String(c[2])}::uuid)`,
+      );
+  } else {
+    const c = decodeCursor(q.cursor, 2);
+    if (c)
+      conds.push(
+        sql`(${s.prompts.publishedAt}, ${s.prompts.id}) < (${String(c[0])}::timestamptz, ${String(c[1])}::uuid)`,
+      );
+  }
+  const rows = await db
+    .select({ ...cardColumns, cTs: ts, score })
+    .from(s.prompts)
+    .innerJoin(s.profiles, eq(s.profiles.id, s.prompts.authorId))
+    .where(and(...conds))
+    .orderBy(
+      ...(q.tab === "top-week" ? [sql`${score}::numeric desc`] : []),
+      desc(s.prompts.publishedAt),
+      desc(s.prompts.id),
+    )
+    .limit(q.limit + 1);
+  const more = rows.length > q.limit;
+  const page = rows.slice(0, q.limit);
+  const last = page[page.length - 1];
+  const items = (await buildCards(db, deps.storage, page as CardRow[], viewer?.id)).map(publicCard);
+  return {
+    items,
+    nextCursor:
+      more && last
+        ? encodeCursor(q.tab === "top-week" ? [last.score, last.cTs, last.id] : [last.cTs, last.id])
+        : null,
+  };
+}
+
+/** A page of cards for any extra condition, newest first (profiles, skills, saved). */
+export async function cardPage(
+  deps: AppDeps,
+  viewer: SessionUser | null,
+  where: SQL,
+  page: { cursor?: string; limit: number },
+  order: "published" | "created" = "published",
+) {
+  const col = order === "published" ? s.prompts.publishedAt : s.prompts.createdAt;
+  const conds: SQL[] = [where];
+  const c = decodeCursor(page.cursor, 2);
+  if (c)
+    conds.push(
+      sql`(${col}, ${s.prompts.id}) < (${String(c[0])}::timestamptz, ${String(c[1])}::uuid)`,
+    );
+  const rows = await deps.db
+    .select({ ...cardColumns, cTs: sql<string>`${col}::text` })
+    .from(s.prompts)
+    .innerJoin(s.profiles, eq(s.profiles.id, s.prompts.authorId))
+    .where(and(...conds))
+    .orderBy(desc(col), desc(s.prompts.id))
+    .limit(page.limit + 1);
+  const more = rows.length > page.limit;
+  const slice = rows.slice(0, page.limit);
+  const last = slice[slice.length - 1];
+  return {
+    items: await buildCards(deps.db, deps.storage, slice as CardRow[], viewer?.id),
+    nextCursor: more && last ? encodeCursor([last.cTs, last.id]) : null,
+  };
+}
+
+export async function latestSerial(db: Db): Promise<number> {
+  const [r] = await db
+    .select({ serial: sql<number>`coalesce(max(${s.prompts.serial}), 0)`.mapWith(Number) })
+    .from(s.prompts)
+    .where(isPublic());
+  return r?.serial ?? 0;
+}
+
+export async function models(db: Db) {
+  const rows = await db
+    .select({ model: s.prompts.model, count: sql<number>`count(*)`.mapWith(Number) })
+    .from(s.prompts)
+    .where(isPublic())
+    .groupBy(s.prompts.model)
+    .orderBy(sql`count(*) desc`, asc(s.prompts.model));
+  return { items: rows };
+}
+
+// ---------------------------------------------------------------------------
+// Detail
+// ---------------------------------------------------------------------------
+export interface Detail extends Card {
+  promptText: string;
+  negativePrompt?: string;
+  translation?: { lang: PromptLang; text: string };
+  params: Record<string, string | number>;
+  seed?: number;
+  copyCount: number;
+  remixCount: number;
+  license: "cc-by-4.0" | "cc0" | "custom";
+  status: CardWithStatus["status"];
+  mediaAll: Media[];
+  skills: SkillChip[];
+  tags: string[];
+  remixOf?: Card;
+  remixChain: Card[];
+  related: Card[];
+  creditEarned?: number;
+}
+
+type PromptRow = typeof s.prompts.$inferSelect;
+
+/** Can this viewer see this prompt? Authors see their own drafts; admins see everything. */
+export function canSee(p: PromptRow, viewer: SessionUser | null) {
+  if (p.deletedAt) return false;
+  if (p.status === "published") return true;
+  return !!viewer && (viewer.id === p.authorId || viewer.role === "admin");
+}
+
+export async function detail(
+  deps: AppDeps,
+  viewer: SessionUser | null,
+  by: { slug: string } | { id: string },
+): Promise<Detail | null> {
+  const { db, storage } = deps;
+  const [p] = await db
+    .select()
+    .from(s.prompts)
+    .where("slug" in by ? eq(s.prompts.slug, by.slug) : eq(s.prompts.id, by.id))
+    .limit(1);
+  if (!p || !canSee(p, viewer)) return null;
+  const viewerId = viewer?.id;
+  const [cardMap, media, skills, tags, children, related] = await Promise.all([
+    cardsByIds(db, storage, [p.id], viewerId),
+    db
+      .select()
+      .from(s.promptMedia)
+      .where(eq(s.promptMedia.promptId, p.id))
+      .orderBy(asc(s.promptMedia.position)),
+    db
+      .select({ id: s.skills.id, slug: s.skills.slug, name: s.skills.name, kind: s.skills.kind })
+      .from(s.promptSkills)
+      .innerJoin(s.skills, eq(s.skills.id, s.promptSkills.skillId))
+      .where(eq(s.promptSkills.promptId, p.id))
+      .orderBy(asc(s.skills.name)),
+    db
+      .select({ name: s.tags.name })
+      .from(s.promptTags)
+      .innerJoin(s.tags, eq(s.tags.id, s.promptTags.tagId))
+      .where(eq(s.promptTags.promptId, p.id))
+      .orderBy(asc(s.tags.name)),
+    db
+      .select({ id: s.prompts.id })
+      .from(s.prompts)
+      .where(and(eq(s.prompts.remixOf, p.id), isPublic()))
+      .orderBy(asc(s.prompts.publishedAt))
+      .limit(10),
+    db
+      .select({ id: s.prompts.id })
+      .from(s.prompts)
+      .where(and(isPublic(), eq(s.prompts.kind, p.kind), ne(s.prompts.id, p.id)))
+      .orderBy(desc(s.prompts.likeCount), desc(s.prompts.id))
+      .limit(6),
+  ]);
+  // Ancestors, nearest first, at most 10 steps.
+  const ancestors: string[] = [];
+  let parent = p.remixOf;
+  while (parent && ancestors.length < 10 && !ancestors.includes(parent)) {
+    const [row] = await db
+      .select({ id: s.prompts.id, remixOf: s.prompts.remixOf, ok: isPublic() })
+      .from(s.prompts)
+      .where(eq(s.prompts.id, parent));
+    if (!row) break;
+    if (row.ok) ancestors.push(row.id);
+    parent = row.remixOf;
+  }
+  const others = await cardsByIds(
+    db,
+    storage,
+    [...ancestors, ...children.map((c) => c.id), ...related.map((r) => r.id)],
+    viewerId,
+  );
+  const card = cardMap.get(p.id)!;
+  const pick = (id: string) => (others.get(id) ? publicCard(others.get(id)!) : null);
+  const other: PromptLang = p.lang === "vi" ? "en" : "vi";
+  const translated = p.translations[other]?.prompt;
+  const params = Object.fromEntries(
+    Object.entries(p.params).filter(
+      (e): e is [string, string | number] => typeof e[1] === "string" || typeof e[1] === "number",
+    ),
+  );
+  const out: Detail = {
+    ...publicCard(card),
+    promptText: p.promptText,
+    ...(p.negativePrompt ? { negativePrompt: p.negativePrompt } : {}),
+    ...(translated ? { translation: { lang: other, text: translated } } : {}),
+    params,
+    ...(p.seed != null ? { seed: p.seed } : {}),
+    copyCount: p.copyCount,
+    remixCount: p.remixCount,
+    license: p.license,
+    status: p.status,
+    mediaAll: media.map((m) => toMedia(storage, m)),
+    skills: skills.map((k) => ({
+      id: k.id,
+      slug: k.slug,
+      name: k.name,
+      type: skillTypeOut(k.kind),
+    })),
+    tags: tags.map((t) => t.name),
+    ...(ancestors[0] && pick(ancestors[0]) ? { remixOf: pick(ancestors[0])! } : {}),
+    remixChain: [
+      ...[...ancestors].reverse().map(pick),
+      publicCard(card),
+      ...children.map((c) => pick(c.id)),
+    ].filter((c): c is Card => !!c),
+    related: related.map((r) => pick(r.id)).filter((c): c is Card => !!c),
+  };
+  if (viewer && viewer.id === p.authorId) out.creditEarned = await creditEarned(db, p.id);
+  return out;
+}
+
+/** Owner only: Credit this prompt earned (rewards minus clawbacks, revoked rows excluded). */
+async function creditEarned(db: Db, promptId: string): Promise<number> {
+  const [r] = await db
+    .select({ sum: sql<number>`coalesce(sum(${s.creditLedger.amount}), 0)`.mapWith(Number) })
+    .from(s.creditLedger)
+    .where(
+      and(
+        sql`${s.creditLedger.source} ->> 'promptId' = ${promptId}`,
+        ne(s.creditLedger.status, "revoked"),
+      ),
+    );
+  return r?.sum ?? 0;
+}
+
+// ---------------------------------------------------------------------------
+// Post, edit, delete
+// ---------------------------------------------------------------------------
+export const uploadedMediaSchema = z.object({
+  key: z.string().min(1).max(300),
+  kind: z.enum(["image", "video", "screenshot"]),
+  mime: z.string().min(1).max(100),
+  size: z.number().int().positive(),
+  width: z.number().int().min(1).max(20_000),
+  height: z.number().int().min(1).max(20_000),
+  durationS: z.number().positive().max(LIMITS.videoMaxSeconds).optional(),
+});
+const paramsSchema = z
+  .record(z.string().min(1).max(60), z.union([z.string().max(500), z.number()]))
+  .refine((o) => Object.keys(o).length <= 40, "At most 40 params");
+
+const fields = {
+  kind: promptKindSchema,
+  title: z.string().trim().min(1).max(200),
+  promptText: z.string().max(LIMITS.promptMaxChars),
+  negativePrompt: z.string().max(LIMITS.promptMaxChars).nullable(),
+  lang: promptLangSchema,
+  model: z.string().trim().max(80),
+  params: paramsSchema,
+  seed: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
+  license: z.enum(PROMPT_LICENSES),
+  skillIds: z.array(z.uuid()).max(10),
+  newSkill: newSkillSchema,
+  tags: z.array(z.string().trim().min(1).max(32)).max(10),
+  media: z.array(uploadedMediaSchema).max(LIMITS.mediaPerPrompt),
+  remixOf: z.uuid().nullable(),
+  publish: z.boolean(),
+  turnstileToken: z.string().max(4096),
+};
+export const createPromptSchema = z.object({
+  ...fields,
+  promptText: fields.promptText.optional(),
+  negativePrompt: fields.negativePrompt.optional(),
+  lang: fields.lang.optional(),
+  model: fields.model.optional(),
+  params: fields.params.optional(),
+  seed: fields.seed.optional(),
+  license: fields.license.optional(),
+  skillIds: fields.skillIds.optional(),
+  newSkill: fields.newSkill.optional(),
+  tags: fields.tags.optional(),
+  media: fields.media.optional(),
+  remixOf: fields.remixOf.optional(),
+  publish: fields.publish.default(false),
+  turnstileToken: fields.turnstileToken.optional(),
+});
+export const updatePromptSchema = createPromptSchema.partial().extend({
+  publish: z.boolean().optional(),
+});
+export type CreatePromptInput = z.infer<typeof createPromptSchema>;
+export type UpdatePromptInput = z.infer<typeof updatePromptSchema>;
+type UploadedMedia = z.infer<typeof uploadedMediaSchema>;
+
+const normTags = (tags: string[]) => [
+  ...new Set(tags.map((t) => t.toLowerCase().trim().replace(/\s+/g, "-")).filter(Boolean)),
+];
+
+/** Media keys must be the viewer's own prompt-media uploads, with the type and size we signed. */
+async function checkMedia(deps: AppDeps, viewer: SessionUser, media: UploadedMedia[]) {
+  if (!media.length) return;
+  const keys = media.map((m) => m.key);
+  if (new Set(keys).size !== keys.length)
+    throw new ApiError(400, "BAD_REQUEST", "The same file appears twice");
+  const rows = await deps.db.select().from(s.uploads).where(inArray(s.uploads.key, keys));
+  const byKey = new Map(rows.map((r) => [r.key, r]));
+  for (const m of media) {
+    const u = byKey.get(m.key);
+    if (!u || u.ownerId !== viewer.id || u.purpose !== "prompt-media")
+      throw new ApiError(400, "BAD_REQUEST", `Unknown upload ${m.key}`);
+    if (deps.storage.kind === "local" && u.status !== "uploaded")
+      throw new ApiError(400, "BAD_REQUEST", `File ${m.key} was not uploaded`);
+    if (u.mime !== m.mime || u.size !== m.size)
+      throw new ApiError(400, "BAD_REQUEST", `File ${m.key} does not match its upload`);
+    const isVideo = u.mime.startsWith("video/");
+    if ((m.kind === "video") !== isVideo)
+      throw new ApiError(400, "BAD_REQUEST", `File ${m.key} is not a ${m.kind}`);
+  }
+}
+
+/** Publishing needs the full ticket (gap decision 1): prompt, model and 1..10 files. */
+function assertPublishable(p: { promptText: string; model: string; mediaCount: number }) {
+  const missing: string[] = [];
+  if (!p.promptText.trim()) missing.push("promptText");
+  if (!p.model.trim()) missing.push("model");
+  if (p.mediaCount < 1) missing.push("media");
+  if (missing.length)
+    throw new ApiError(400, "BAD_REQUEST", "Fill in every field before publishing", { missing });
+}
+
+/** 20 published posts per Vietnam day (gap decision 2). Drafts do not count. */
+async function assertDailyLimit(deps: AppDeps, viewer: SessionUser) {
+  const settings = await loadSettings(deps.db);
+  const [r] = await deps.db
+    .select({ n: sql<number>`count(*)`.mapWith(Number) })
+    .from(s.prompts)
+    .where(
+      and(eq(s.prompts.authorId, viewer.id), gte(s.prompts.submittedAt, vnDayStart(deps.now()))),
+    );
+  if ((r?.n ?? 0) >= settings.posts_per_day)
+    throw new ApiError(
+      429,
+      "RATE_LIMITED",
+      `You can publish ${settings.posts_per_day} tickets per day`,
+      { reason: "daily_post_limit", limit: settings.posts_per_day },
+      {
+        "Retry-After": String(
+          Math.ceil((vnDayStart(deps.now()).getTime() + 86_400_000 - deps.now().getTime()) / 1000),
+        ),
+      },
+    );
+}
+
+async function setTags(db: Db, promptId: string, tags: string[]) {
+  await db.delete(s.promptTags).where(eq(s.promptTags.promptId, promptId));
+  const names = normTags(tags);
+  if (!names.length) return;
+  await db
+    .insert(s.tags)
+    .values(names.map((name) => ({ name })))
+    .onConflictDoNothing();
+  const rows = await db.select().from(s.tags).where(inArray(s.tags.name, names));
+  await db.insert(s.promptTags).values(rows.map((t) => ({ promptId, tagId: t.id })));
+}
+
+async function setSkills(db: Db, promptId: string, ids: string[]) {
+  await db.delete(s.promptSkills).where(eq(s.promptSkills.promptId, promptId));
+  const unique = [...new Set(ids)];
+  if (!unique.length) return;
+  const found = await db
+    .select({ id: s.skills.id })
+    .from(s.skills)
+    .where(inArray(s.skills.id, unique));
+  if (found.length !== unique.length) throw new ApiError(400, "BAD_REQUEST", "Unknown skill");
+  await db.insert(s.promptSkills).values(unique.map((skillId) => ({ promptId, skillId })));
+}
+
+async function setMedia(db: Db, promptId: string, media: UploadedMedia[]) {
+  await db.delete(s.promptMedia).where(eq(s.promptMedia.promptId, promptId));
+  if (!media.length) return;
+  await db.insert(s.promptMedia).values(
+    media.map((m, i) => ({
+      promptId,
+      position: i,
+      kind: m.kind,
+      storageKey: m.key,
+      mime: m.mime,
+      width: m.width,
+      height: m.height,
+      durationSec: m.durationS ?? null,
+    })),
+  );
+}
+
+/** Runs the automatic check and returns the status a publish ends in. */
+async function moderate(
+  deps: AppDeps,
+  db: Db,
+  promptId: string,
+  input: {
+    title: string;
+    promptText: string;
+    negativePrompt?: string | null;
+    tags: string[];
+    media: { key: string; mime: string }[];
+  },
+) {
+  const result = await deps.moderator.check(input);
+  if (result.verdict === "clean") return { status: "published" as const, flags: [] };
+  await logModerationAction(db, {
+    actorId: null,
+    targetType: "prompt",
+    targetId: promptId,
+    action: "flag",
+    reason: "Automatic check",
+    meta: { reasons: result.reasons },
+  });
+  return { status: "pending_review" as const, flags: result.reasons };
+}
+
+export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: CreatePromptInput) {
+  const media = input.media ?? [];
+  const promptText = input.promptText ?? "";
+  const model = input.model ?? "";
+  if (input.publish) {
+    assertPublishable({ promptText, model, mediaCount: media.length });
+    await assertDailyLimit(deps, viewer);
+  }
+  await checkMedia(deps, viewer, media);
+  if (input.remixOf) {
+    const [parent] = await deps.db
+      .select({ id: s.prompts.id })
+      .from(s.prompts)
+      .where(and(eq(s.prompts.id, input.remixOf), isPublic()));
+    if (!parent) throw new ApiError(400, "BAD_REQUEST", "remixOf is not a published ticket");
+  }
+  const now = deps.now();
+  return deps.db.transaction(async (tx) => {
+    const db = tx as unknown as Db;
+    const [next] = await rowsOf<{ serial: string | number }>(
+      db,
+      sql`select nextval('ticket_serial_seq') as serial`,
+    );
+    const serial = Number(next!.serial);
+    const slug = `${slugify(input.title) || "ticket"}-${serial}`;
+    const lang = input.lang ?? detectPromptLang(promptText || input.title);
+    const [row] = await db
+      .insert(s.prompts)
+      .values({
+        serial,
+        slug,
+        authorId: viewer.id,
+        kind: input.kind,
+        title: input.title,
+        promptText,
+        negativePrompt: input.negativePrompt ?? null,
+        lang,
+        model,
+        params: input.params ?? {},
+        seed: input.seed ?? null,
+        license: input.license ?? "cc-by-4.0",
+        remixOf: input.remixOf ?? null,
+        status: "draft",
+        createdAt: now,
+      })
+      .returning({ id: s.prompts.id });
+    const id = row!.id;
+    const skillIds = [...(input.skillIds ?? [])];
+    if (input.newSkill) skillIds.push((await createSkill(deps, db, viewer, input.newSkill)).id);
+    await setSkills(db, id, skillIds);
+    await setTags(db, id, input.tags ?? []);
+    await setMedia(db, id, media);
+    let status: "draft" | "published" | "pending_review" = "draft";
+    if (input.publish) status = await publishInTx(deps, db, id, now);
+    return { id, slug, serial, status };
+  });
+}
+
+/** Moves a draft to published or pending_review; counts toward the daily limit. */
+async function publishInTx(deps: AppDeps, db: Db, id: string, now: Date) {
+  const [p] = await db.select().from(s.prompts).where(eq(s.prompts.id, id));
+  const tags = await db
+    .select({ name: s.tags.name })
+    .from(s.promptTags)
+    .innerJoin(s.tags, eq(s.tags.id, s.promptTags.tagId))
+    .where(eq(s.promptTags.promptId, id));
+  const media = await db
+    .select({ key: s.promptMedia.storageKey, mime: s.promptMedia.mime })
+    .from(s.promptMedia)
+    .where(eq(s.promptMedia.promptId, id));
+  const verdict = await moderate(deps, db, id, {
+    title: p!.title,
+    promptText: p!.promptText,
+    negativePrompt: p!.negativePrompt,
+    tags: tags.map((t) => t.name),
+    media: media.map((m) => ({ key: m.key, mime: m.mime ?? "" })),
+  });
+  await db
+    .update(s.prompts)
+    .set({
+      status: verdict.status,
+      moderationFlags: verdict.flags,
+      submittedAt: p!.submittedAt ?? now,
+      publishedAt: verdict.status === "published" ? (p!.publishedAt ?? now) : p!.publishedAt,
+    })
+    .where(eq(s.prompts.id, id));
+  if (verdict.status === "published" && p!.remixOf && !p!.publishedAt)
+    await db
+      .update(s.prompts)
+      .set({ remixCount: sql`${s.prompts.remixCount} + 1` })
+      .where(eq(s.prompts.id, p!.remixOf));
+  return verdict.status;
+}
+
+async function ownPrompt(deps: AppDeps, viewer: SessionUser, id: string) {
+  const [p] = await deps.db.select().from(s.prompts).where(eq(s.prompts.id, id));
+  if (!p || p.deletedAt) throw new ApiError(404, "NOT_FOUND", "No such ticket");
+  if (p.authorId !== viewer.id) throw new ApiError(403, "FORBIDDEN", "Only the author can do that");
+  return p;
+}
+
+export async function updatePrompt(
+  deps: AppDeps,
+  viewer: SessionUser,
+  id: string,
+  input: UpdatePromptInput,
+) {
+  const p = await ownPrompt(deps, viewer, id);
+  if (p.status === "removed" || p.status === "hidden")
+    throw new ApiError(403, "FORBIDDEN", "This ticket is under moderation");
+  if (input.media) await checkMedia(deps, viewer, input.media);
+  const goingToPublish = input.publish === true && p.status === "draft";
+  const mediaCount =
+    input.media?.length ??
+    (
+      await deps.db
+        .select({ n: sql<number>`count(*)`.mapWith(Number) })
+        .from(s.promptMedia)
+        .where(eq(s.promptMedia.promptId, id))
+    )[0]!.n;
+  const promptText = input.promptText ?? p.promptText;
+  const model = input.model ?? p.model;
+  const live = p.status === "published" || p.status === "pending_review";
+  if (goingToPublish || live) assertPublishable({ promptText, model, mediaCount });
+  if (goingToPublish && !p.submittedAt) await assertDailyLimit(deps, viewer);
+  const contentChanged =
+    input.title !== undefined ||
+    input.promptText !== undefined ||
+    input.negativePrompt !== undefined ||
+    input.tags !== undefined ||
+    input.media !== undefined;
+  const now = deps.now();
+  await deps.db.transaction(async (tx) => {
+    const db = tx as unknown as Db;
+    await db
+      .update(s.prompts)
+      .set({
+        ...(input.kind ? { kind: input.kind } : {}),
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.promptText !== undefined ? { promptText: input.promptText } : {}),
+        ...(input.negativePrompt !== undefined ? { negativePrompt: input.negativePrompt } : {}),
+        ...(input.lang ? { lang: input.lang } : {}),
+        ...(input.model !== undefined ? { model: input.model } : {}),
+        ...(input.params ? { params: input.params } : {}),
+        ...(input.seed !== undefined ? { seed: input.seed } : {}),
+        ...(input.license ? { license: input.license } : {}),
+      })
+      .where(eq(s.prompts.id, id));
+    if (input.skillIds || input.newSkill) {
+      const ids = [...(input.skillIds ?? [])];
+      if (input.newSkill) ids.push((await createSkill(deps, db, viewer, input.newSkill)).id);
+      await setSkills(db, id, ids);
+    }
+    if (input.tags) await setTags(db, id, input.tags);
+    if (input.media) await setMedia(db, id, input.media);
+    // Publishing a draft, or editing a live ticket, runs the automatic check again.
+    if (goingToPublish || (live && contentChanged)) await publishInTx(deps, db, id, now);
+  });
+  return (await detail(deps, viewer, { id }))!;
+}
+
+export async function deletePrompt(deps: AppDeps, viewer: SessionUser, id: string) {
+  const [p] = await deps.db.select().from(s.prompts).where(eq(s.prompts.id, id));
+  if (!p || p.deletedAt) throw new ApiError(404, "NOT_FOUND", "No such ticket");
+  if (p.authorId !== viewer.id && viewer.role !== "admin")
+    throw new ApiError(403, "FORBIDDEN", "Only the author or an admin can delete this ticket");
+  await deps.db.update(s.prompts).set({ deletedAt: deps.now() }).where(eq(s.prompts.id, id));
+  if (viewer.role === "admin" && p.authorId !== viewer.id)
+    await logModerationAction(deps.db, {
+      actorId: viewer.id,
+      targetType: "prompt",
+      targetId: id,
+      action: "remove",
+      reason: "Deleted by admin",
+    });
+}
+
+export async function recordCopy(deps: AppDeps, id: string) {
+  const r = await deps.db
+    .update(s.prompts)
+    .set({ copyCount: sql`${s.prompts.copyCount} + 1` })
+    .where(and(eq(s.prompts.id, id), isPublic()))
+    .returning({ id: s.prompts.id });
+  if (!r.length) throw new ApiError(404, "NOT_FOUND", "No such ticket");
+}
+
+export const myPromptsQuery = z.object({
+  status: z.enum(["draft", "published", "pending_review", "hidden", "removed"]).optional(),
+  cursor: z.string().max(500).optional(),
+  limit: z.coerce.number().int().min(1).max(60).default(30),
+});
+
+export function myPrompts(deps: AppDeps, viewer: SessionUser, q: z.infer<typeof myPromptsQuery>) {
+  const where = and(
+    eq(s.prompts.authorId, viewer.id),
+    isNull(s.prompts.deletedAt),
+    q.status ? eq(s.prompts.status, q.status) : undefined,
+  )!;
+  return cardPage(deps, viewer, where, q, "created");
+}
+
+// ---------------------------------------------------------------------------
+// Used by other modules (through index.ts)
+// ---------------------------------------------------------------------------
+export async function findPublicPrompt(db: Db, id: string) {
+  const [p] = await db
+    .select({
+      id: s.prompts.id,
+      authorId: s.prompts.authorId,
+      slug: s.prompts.slug,
+      title: s.prompts.title,
+    })
+    .from(s.prompts)
+    .where(and(eq(s.prompts.id, id), isPublic()));
+  return p ?? null;
+}
+
+export async function findPrompt(db: Db, id: string) {
+  const [p] = await db.select().from(s.prompts).where(eq(s.prompts.id, id));
+  return p ?? null;
+}
+
+type Counter = "likeCount" | "saveCount" | "commentCount";
+export async function bumpCounter(db: Db, id: string, counter: Counter, delta: number) {
+  const col = s.prompts[counter];
+  const [r] = await db
+    .update(s.prompts)
+    .set({ [counter]: sql`greatest(${col} + ${delta}, 0)` })
+    .where(eq(s.prompts.id, id))
+    .returning({ value: col });
+  return r?.value ?? 0;
+}
+
+export async function addValidLikeScore(db: Db, id: string, delta: number) {
+  await db
+    .update(s.prompts)
+    .set({ validLikeScore: sql`greatest(${s.prompts.validLikeScore} + ${delta}, 0)` })
+    .where(eq(s.prompts.id, id));
+}
+
+export async function setPromptStatus(
+  db: Db,
+  id: string,
+  status: "published" | "hidden" | "removed" | "pending_review",
+  now: Date,
+) {
+  await db
+    .update(s.prompts)
+    .set({
+      status,
+      ...(status === "published"
+        ? {
+            publishedAt: sql`coalesce(${s.prompts.publishedAt}, ${now.toISOString()}::timestamptz)`,
+          }
+        : {}),
+    })
+    .where(eq(s.prompts.id, id));
+}
+
+/** Account deletion: hide every live ticket of the author. */
+export async function hideAllByAuthor(db: Db, authorId: string) {
+  await db
+    .update(s.prompts)
+    .set({ status: "hidden" })
+    .where(
+      and(
+        eq(s.prompts.authorId, authorId),
+        or(eq(s.prompts.status, "published"), eq(s.prompts.status, "pending_review")),
+      ),
+    );
+}

@@ -1,0 +1,56 @@
+import { timingSafeEqual } from "node:crypto";
+import { Hono } from "hono";
+import { z } from "zod";
+import { noStore, pageQuery, query, requireUser } from "../../http/helpers";
+import { ApiError, type AppEnv, type Ctx } from "../../http/types";
+import { awardMilestones, releaseCredit, scoreLikes, wallet, type JobResult } from "./service";
+
+export const creditRoutes = new Hono<AppEnv>().get("/wallet", async (c) => {
+  const user = requireUser(c);
+  noStore(c);
+  return c.json(await wallet(c.get("deps"), user, query(c, z.object(pageQuery))));
+});
+
+/**
+ * Cron auth: Authorization: Bearer CRON_SECRET. Without a secret the jobs run only in dev
+ * sign-in mode (local, Docker demo); otherwise they are refused.
+ */
+function requireCron(c: Ctx) {
+  const { env } = c.get("deps");
+  const secret = env.CRON_SECRET;
+  if (!secret) {
+    if (env.AUTH_MODE === "dev") return;
+    throw new ApiError(401, "UNAUTHENTICATED", "CRON_SECRET is not configured");
+  }
+  const got = /^Bearer\s+(.+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
+  const a = Buffer.from(got);
+  const b = Buffer.from(secret);
+  if (a.length !== b.length || !timingSafeEqual(a, b))
+    throw new ApiError(401, "UNAUTHENTICATED", "Bad cron token");
+}
+
+const jobs = {
+  "score-likes": scoreLikes,
+  "award-milestones": awardMilestones,
+  "release-credit": releaseCredit,
+} as const;
+
+/** POST /api/internal/cron/:job (Vercel Cron sends GET, so both are accepted). */
+export const cronRoutes = new Hono<AppEnv>().on(["GET", "POST"], "/:job", async (c) => {
+  requireCron(c);
+  noStore(c);
+  const deps = c.get("deps");
+  const job = c.req.param("job");
+  if (job === "all") {
+    const details: JobResult[] = [];
+    for (const run of Object.values(jobs)) details.push(await run(deps));
+    return c.json({
+      job: "all",
+      processed: details.reduce((a, d) => a + d.processed, 0),
+      details,
+    });
+  }
+  const run = jobs[job as keyof typeof jobs];
+  if (!run) throw new ApiError(404, "NOT_FOUND", "No such job");
+  return c.json(await run(deps));
+});
