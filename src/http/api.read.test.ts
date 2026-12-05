@@ -130,7 +130,11 @@ describe("detail", () => {
       status: "published",
       license: "cc-by-4.0",
     });
-    expect(r.json.mediaAll[0].src).toBe("/seed/terraces.jpg");
+    expect(r.json.mediaAll[0]).toMatchObject({
+      src: "/seed/terraces.jpg",
+      key: "/seed/terraces.jpg",
+      mime: "image/jpeg",
+    });
     expect(r.json.related.length).toBeGreaterThan(0);
   });
 
@@ -210,6 +214,19 @@ describe("skills, profiles, leaderboard", () => {
     expect(w.json.items[0]!.rank).toBe(1);
     const m = await t.get<{ items: unknown[] }>("/leaderboard?period=month");
     expect(m.json.items.length).toBeGreaterThan(0); // the month began on Tuesday, after this ISO week
+  });
+
+  it("pages a skill's tickets", async () => {
+    const first = await t.get("/skills/kodak-film-colour-lora/prompts?limit=1");
+    expect(first.json.items).toHaveLength(1);
+    expect(first.json.items[0]).not.toHaveProperty("status");
+    const second = await t.get(
+      `/skills/kodak-film-colour-lora/prompts?limit=1&cursor=${first.json.nextCursor}`,
+    );
+    expect(second.json.items).toHaveLength(1);
+    expect(second.json.nextCursor).toBeNull();
+    expect(new Set([first.json.items[0].id, second.json.items[0].id]).size).toBe(2);
+    expect((await t.get("/skills/nope/prompts")).status).toBe(404);
   });
 
   it("never puts Credit numbers in public payloads", async () => {

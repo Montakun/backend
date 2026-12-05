@@ -4,6 +4,7 @@ import {
   body,
   cacheFor,
   noStore,
+  pageQuery,
   query,
   requireTurnstile,
   requireUser,
@@ -105,6 +106,16 @@ export const skillRoutes = new Hono<AppEnv>()
     const prompts = await cardPage(deps, c.get("user"), skillPromptsWhere(skill.id), q);
     cacheFor(c);
     return c.json({ skill, prompts: { ...prompts, items: prompts.items.map(publicCard) } });
+  })
+  /** GET /api/skills/:slug/prompts: the skill's tickets, one page at a time. */
+  .get("/:slug/prompts", async (c) => {
+    const deps = c.get("deps");
+    const skill = await skillBySlug(deps, c.req.param("slug"));
+    if (!skill) throw new ApiError(404, "NOT_FOUND", "No such skill");
+    const q = query(c, z.object(pageQuery));
+    const page = await cardPage(deps, c.get("user"), skillPromptsWhere(skill.id), q);
+    cacheFor(c);
+    return c.json({ ...page, items: page.items.map(publicCard) });
   })
   .post("/", async (c) => {
     const user = requireUser(c);

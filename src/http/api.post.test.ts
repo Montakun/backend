@@ -327,16 +327,81 @@ describe("posting", () => {
     ).toBe(201);
     const r = await t.call("POST", "/prompts", { as: "giabao", body: ticket(media) });
     expect(r.status).toBe(429);
-    expect(r.json.error).toMatchObject({
-      code: "RATE_LIMITED",
-      details: { reason: "daily_post_limit", limit: 20 },
-    });
+    expect(r.json.error.code).toBe("RATE_LIMITED");
+    expect(r.json.error.details).toEqual({ reason: "daily_post_limit", limit: 20 });
     expect(Number(r.headers.get("retry-after"))).toBeGreaterThan(0);
     // The next Vietnam day starts at 17:00 UTC.
     t.advance(9 * 3_600_000);
     expect((await t.call("POST", "/prompts", { as: "giabao", body: ticket(media) })).status).toBe(
       201,
     );
+  });
+});
+
+describe("resuming a draft", () => {
+  it("returns storage keys in mediaAll and accepts them back on PATCH without a new upload", async () => {
+    const m = await upload("hoangnam");
+    const draft = await t.call("POST", "/prompts", {
+      as: "hoangnam",
+      body: ticket([m], { publish: false }),
+    });
+    const d = await t.get(`/prompts/${draft.json.slug}`, "hoangnam");
+    const item = d.json.mediaAll[0];
+    expect(item).toMatchObject({ key: m.key, mime: "image/png", size: m.size, width: 800 });
+    const resend = d.json.mediaAll.map(
+      (x: {
+        key: string;
+        kind: string;
+        mime: string;
+        size: number;
+        width: number;
+        height: number;
+      }) => ({
+        key: x.key,
+        kind: x.kind,
+        mime: x.mime,
+        size: x.size,
+        width: x.width,
+        height: x.height,
+      }),
+    );
+    const extra = await upload("hoangnam");
+    const pub = await t.call("PATCH", `/prompts/${draft.json.id}`, {
+      as: "hoangnam",
+      body: { media: [...resend, extra], publish: true },
+    });
+    expect(pub.status).toBe(200);
+    expect(pub.json.status).toBe("published");
+    expect(pub.json.mediaAll.map((x: { key: string }) => x.key)).toEqual([m.key, extra.key]);
+    // A key that is neither attached nor the author's own upload is still refused.
+    const theirs = await upload("vanloc");
+    const bad = await t.call("PATCH", `/prompts/${draft.json.id}`, {
+      as: "hoangnam",
+      body: { media: [...resend, theirs] },
+    });
+    expect(bad.status).toBe(400);
+    // Wrong type for a kept key is refused too.
+    const wrong = await t.call("PATCH", `/prompts/${draft.json.id}`, {
+      as: "hoangnam",
+      body: { media: [{ ...resend[0], mime: "image/jpeg" }] },
+    });
+    expect(wrong.status).toBe(400);
+  });
+
+  it("keeps seed media (no upload row, no size) when the author resends it", async () => {
+    const mine = await t.get("/me/prompts?status=pending_review", "minhthu");
+    const d = await t.get(`/prompts/${mine.json.items[0].slug}`, "minhthu");
+    const [kept] = d.json.mediaAll;
+    expect(kept).toMatchObject({ key: "/seed/terraces.jpg", mime: "image/jpeg" });
+    expect(kept).not.toHaveProperty("size");
+    const r = await t.call("PATCH", `/prompts/${d.json.id}`, {
+      as: "minhthu",
+      body: {
+        media: [{ key: kept.key, kind: kept.kind, mime: kept.mime, width: 720, height: 900 }],
+      },
+    });
+    expect(r.status).toBe(200);
+    expect(r.json.mediaAll[0]).toMatchObject({ key: "/seed/terraces.jpg", height: 900 });
   });
 });
 

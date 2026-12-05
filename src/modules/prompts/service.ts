@@ -179,7 +179,8 @@ export interface Detail extends Card {
   remixCount: number;
   license: "cc-by-4.0" | "cc0" | "custom";
   status: CardWithStatus["status"];
-  mediaAll: Media[];
+  /** Every file, with its storage key, type and size so an author can resend them on PATCH. */
+  mediaAll: (Media & { key: string; mime?: string; size?: number })[];
   skills: SkillChip[];
   tags: string[];
   remixOf?: Card;
@@ -262,6 +263,17 @@ export async function detail(
   );
   const card = cardMap.get(p.id)!;
   const pick = (id: string) => (others.get(id) ? publicCard(others.get(id)!) : null);
+  const mediaKeys = media.map((m) => m.storageKey);
+  const sizes = new Map(
+    mediaKeys.length
+      ? (
+          await db
+            .select({ key: s.uploads.key, size: s.uploads.size })
+            .from(s.uploads)
+            .where(inArray(s.uploads.key, mediaKeys))
+        ).map((u) => [u.key, u.size] as const)
+      : [],
+  );
   const other: PromptLang = p.lang === "vi" ? "en" : "vi";
   const translated = p.translations[other]?.prompt;
   const params = Object.fromEntries(
@@ -280,7 +292,12 @@ export async function detail(
     remixCount: p.remixCount,
     license: p.license,
     status: p.status,
-    mediaAll: media.map((m) => toMedia(storage, m)),
+    mediaAll: media.map((m) => ({
+      ...toMedia(storage, m),
+      key: m.storageKey,
+      ...(m.mime ? { mime: m.mime } : {}),
+      ...(sizes.get(m.storageKey) ? { size: sizes.get(m.storageKey)! } : {}),
+    })),
     skills: skills.map((k) => ({
       id: k.id,
       slug: k.slug,
@@ -321,7 +338,8 @@ export const uploadedMediaSchema = z.object({
   key: z.string().min(1).max(300),
   kind: z.enum(["image", "video", "screenshot"]),
   mime: z.string().min(1).max(100),
-  size: z.number().int().positive(),
+  /** Required for a new upload; may be left out when resending media already on the ticket. */
+  size: z.number().int().positive().optional(),
   width: z.number().int().min(1).max(20_000),
   height: z.number().int().min(1).max(20_000),
   durationS: z.number().positive().max(LIMITS.videoMaxSeconds).optional(),
@@ -377,7 +395,17 @@ const normTags = (tags: string[]) => [
 ];
 
 /** Media keys must be the viewer's own prompt-media uploads, with the type and size we signed. */
-async function checkMedia(deps: AppDeps, viewer: SessionUser, media: UploadedMedia[]) {
+/**
+ * Media keys must be the viewer's own prompt-media uploads, with the type and size we signed.
+ * On PATCH, keys already attached to the ticket are accepted as they are (a resumed draft sends
+ * back what GET returned, including seed media that never went through /uploads).
+ */
+async function checkMedia(
+  deps: AppDeps,
+  viewer: SessionUser,
+  media: UploadedMedia[],
+  attached: Map<string, { mime: string | null }> = new Map(),
+) {
   if (!media.length) return;
   const keys = media.map((m) => m.key);
   if (new Set(keys).size !== keys.length)
@@ -386,11 +414,20 @@ async function checkMedia(deps: AppDeps, viewer: SessionUser, media: UploadedMed
   const byKey = new Map(rows.map((r) => [r.key, r]));
   for (const m of media) {
     const u = byKey.get(m.key);
+    const kept = attached.get(m.key);
+    if (kept) {
+      const mime = kept.mime ?? u?.mime ?? m.mime;
+      if (mime !== m.mime || (u && m.size !== undefined && u.size !== m.size))
+        throw new ApiError(400, "BAD_REQUEST", `File ${m.key} does not match the ticket`);
+      if ((m.kind === "video") !== mime.startsWith("video/"))
+        throw new ApiError(400, "BAD_REQUEST", `File ${m.key} is not a ${m.kind}`);
+      continue;
+    }
     if (!u || u.ownerId !== viewer.id || u.purpose !== "prompt-media")
       throw new ApiError(400, "BAD_REQUEST", `Unknown upload ${m.key}`);
     if (deps.storage.kind === "local" && u.status !== "uploaded")
       throw new ApiError(400, "BAD_REQUEST", `File ${m.key} was not uploaded`);
-    if (u.mime !== m.mime || u.size !== m.size)
+    if (u.mime !== m.mime || m.size === undefined || u.size !== m.size)
       throw new ApiError(400, "BAD_REQUEST", `File ${m.key} does not match its upload`);
     const isVideo = u.mime.startsWith("video/");
     if ((m.kind === "video") !== isVideo)
@@ -608,7 +645,13 @@ export async function updatePrompt(
   const p = await ownPrompt(deps, viewer, id);
   if (p.status === "removed" || p.status === "hidden")
     throw new ApiError(403, "FORBIDDEN", "This ticket is under moderation");
-  if (input.media) await checkMedia(deps, viewer, input.media);
+  if (input.media) {
+    const attached = await deps.db
+      .select({ key: s.promptMedia.storageKey, mime: s.promptMedia.mime })
+      .from(s.promptMedia)
+      .where(eq(s.promptMedia.promptId, id));
+    await checkMedia(deps, viewer, input.media, new Map(attached.map((a) => [a.key, a])));
+  }
   const goingToPublish = input.publish === true && p.status === "draft";
   const mediaCount =
     input.media?.length ??
@@ -635,6 +678,8 @@ export async function updatePrompt(
     await db
       .update(s.prompts)
       .set({
+        // Always set something: a PATCH may carry only media, tags or publish.
+        updatedAt: now,
         ...(input.kind ? { kind: input.kind } : {}),
         ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.promptText !== undefined ? { promptText: input.promptText } : {}),
