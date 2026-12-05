@@ -1,0 +1,147 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  real,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { profiles } from "./accounts";
+import { deletedAt, id, timestamps, tsvector } from "./_shared";
+
+export const promptKind = pgEnum("prompt_kind", ["image", "video", "app", "agent"]);
+export const promptLang = pgEnum("prompt_lang", ["en", "vi"]);
+export const promptStatus = pgEnum("prompt_status", [
+  "draft",
+  "pending_review",
+  "published",
+  "hidden",
+  "removed",
+]);
+export const promptLicense = pgEnum("prompt_license", ["cc-by-4.0", "cc0", "custom"]);
+export const mediaKind = pgEnum("media_kind", ["image", "video", "screenshot"]);
+export const skillKind = pgEnum("skill_kind", ["workflow", "skill_md", "lora", "tool"]);
+
+/** CSDL §12. Readable by anyone when status = published (RLS). */
+export const prompts = pgTable(
+  "prompts",
+  {
+    id: id(),
+    serial: bigint("serial", { mode: "number" })
+      .notNull()
+      .unique()
+      .default(sql`nextval('ticket_serial_seq')`),
+    slug: text("slug").notNull().unique(),
+    authorId: uuid("author_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    kind: promptKind("kind").notNull(),
+    title: text("title").notNull(),
+    promptText: text("prompt_text").notNull(),
+    negativePrompt: text("negative_prompt"),
+    /** Language the author wrote in; the prompt is never rewritten (SRS §12 i18n). */
+    lang: promptLang("lang").notNull(),
+    /** Machine translations cached on demand: { en?: {title, prompt}, vi?: {…} }. */
+    translations: jsonb("translations")
+      .$type<Partial<Record<"en" | "vi", { title: string; prompt: string }>>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    model: text("model").notNull(),
+    params: jsonb("params")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    license: promptLicense("license").notNull().default("cc-by-4.0"),
+    remixOf: uuid("remix_of"),
+    status: promptStatus("status").notNull().default("draft"),
+    likeCount: integer("like_count").notNull().default(0),
+    validLikeScore: real("valid_like_score").notNull().default(0),
+    copyCount: integer("copy_count").notNull().default(0),
+    remixCount: integer("remix_count").notNull().default(0),
+    searchTsv: tsvector("search_tsv"),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    deletedAt: deletedAt(),
+    ...timestamps,
+  },
+  (t) => [
+    index("prompts_feed_idx").on(t.status, t.publishedAt.desc(), t.id),
+    index("prompts_author_idx").on(t.authorId, t.createdAt),
+    index("prompts_search_idx").using("gin", t.searchTsv),
+  ],
+);
+
+/** CSDL §13. Files live on R2; width/height/blurhash reserve space (no layout shift). */
+export const promptMedia = pgTable(
+  "prompt_media",
+  {
+    id: id(),
+    promptId: uuid("prompt_id")
+      .notNull()
+      .references(() => prompts.id, { onDelete: "cascade" }),
+    position: integer("position").notNull().default(0),
+    kind: mediaKind("kind").notNull(),
+    storageKey: text("storage_key").notNull(),
+    variants: jsonb("variants")
+      .$type<Record<string, string>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    width: integer("width").notNull(),
+    height: integer("height").notNull(),
+    blurhash: text("blurhash"),
+    durationSec: real("duration_sec"),
+    phash: text("phash"),
+    nsfwScore: real("nsfw_score"),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("prompt_media_order_key").on(t.promptId, t.position)],
+);
+
+export const skills = pgTable("skills", {
+  id: id(),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  kind: skillKind("kind").notNull(),
+  description: text("description"),
+  url: text("url"),
+  fileKey: text("file_key"),
+  createdBy: uuid("created_by").references(() => profiles.id, { onDelete: "set null" }),
+  ...timestamps,
+});
+
+export const promptSkills = pgTable(
+  "prompt_skills",
+  {
+    promptId: uuid("prompt_id")
+      .notNull()
+      .references(() => prompts.id, { onDelete: "cascade" }),
+    skillId: uuid("skill_id")
+      .notNull()
+      .references(() => skills.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.promptId, t.skillId] })],
+);
+
+export const tags = pgTable("tags", {
+  id: id(),
+  name: text("name").notNull().unique(),
+});
+
+export const promptTags = pgTable(
+  "prompt_tags",
+  {
+    promptId: uuid("prompt_id")
+      .notNull()
+      .references(() => prompts.id, { onDelete: "cascade" }),
+    tagId: uuid("tag_id")
+      .notNull()
+      .references(() => tags.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.promptId, t.tagId] })],
+);
