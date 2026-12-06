@@ -8,7 +8,14 @@ import {
 } from "../shared/core";
 import type { Db } from "./client";
 import * as s from "./schema";
-import { SEED, SEED_LATEST_SERIAL, seedLang, slugify } from "./seed-data";
+import {
+  SEED,
+  SEED_IMAGE_SIZE,
+  SEED_LATEST_SERIAL,
+  seedLang,
+  slugify,
+  type SeedRow,
+} from "./seed-data";
 
 /**
  * Demo and test data (ADR 0003 §4): the 15 seed tickets, their creators, an admin, a fresh
@@ -69,7 +76,7 @@ export async function seedDatabase(db: Db, now = new Date()): Promise<boolean> {
     trustScore: 60 + ((i * 7) % 35),
     ...(handle === "minhthu"
       ? {
-          bio: "Drone, rice terraces and film colours. Printing tickets since Nº 000001.",
+          bio: "Drone, rice terraces and film colours. Sharing prompts since the very first one.",
           badges: ["early-printer", "top-week"],
         }
       : {}),
@@ -175,22 +182,47 @@ export async function seedDatabase(db: Db, now = new Date()): Promise<boolean> {
     .set({ remixCount: 1 })
     .where(eq(s.prompts.id, pid("diorama")));
 
+  const kindOf = (k: SeedRow["kind"]) =>
+    k === "video"
+      ? ("video" as const)
+      : k === "image"
+        ? ("image" as const)
+        : ("screenshot" as const);
   await db.insert(s.promptMedia).values(
-    SEED.map((r, i) => ({
-      promptId: promptRows[i]!.id,
-      position: 0,
-      kind:
-        r.kind === "video"
-          ? ("video" as const)
-          : r.kind === "image"
-            ? ("image" as const)
-            : ("screenshot" as const),
-      storageKey: `/seed/${r.img}.jpg`,
-      mime: "image/jpeg",
-      width: r.width,
-      height: r.height,
-      durationSec: r.spec.seconds ?? null,
-    })),
+    SEED.flatMap((r, i) => [
+      r.kind === "video"
+        ? {
+            promptId: promptRows[i]!.id,
+            position: 0,
+            kind: "video" as const,
+            storageKey: `/seed/${r.img}.mp4`,
+            posterKey: `/seed/${r.img}.jpg`,
+            mime: "video/mp4",
+            width: r.width,
+            height: r.height,
+            durationSec: r.spec.seconds ?? null,
+          }
+        : {
+            promptId: promptRows[i]!.id,
+            position: 0,
+            kind: kindOf(r.kind),
+            storageKey: `/seed/${r.img}.jpg`,
+            mime: "image/jpeg",
+            width: r.width,
+            height: r.height,
+            durationSec: null,
+          },
+      ...(r.gallery ?? []).map((img, j) => ({
+        promptId: promptRows[i]!.id,
+        position: j + 1,
+        kind: kindOf(r.kind),
+        storageKey: `/seed/${img}.jpg`,
+        mime: "image/jpeg",
+        width: SEED_IMAGE_SIZE[img]!.width,
+        height: SEED_IMAGE_SIZE[img]!.height,
+        durationSec: null,
+      })),
+    ]),
   );
 
   // The serial sequence continues after the seed (the two unpublished tickets below take 483, 484).
