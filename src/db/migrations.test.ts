@@ -64,7 +64,7 @@ describe("supabase migrations", () => {
       "update credit_ledger set status = 'revoked' where idempotency_key = 'reward:p:200'",
     );
     const { rows } = await db.query("select available, pending from credit_balances");
-    expect(rows).toEqual([{ available: 20, pending: 0 }]);
+    expect(rows).toEqual([{ available: 23, pending: 0 }]); // 20 + 3 signup Credit
   });
 
   it("re-indexes a prompt when its tags change", async () => {

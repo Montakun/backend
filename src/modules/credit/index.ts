@@ -8,3 +8,11 @@ export {
   scoreLikes,
   type JobResult,
 } from "./service";
+export {
+  refundCredit,
+  rewardVerifiedShare,
+  spendCredit,
+  type ShareRewardResult,
+  type ShareVerdict,
+  type SpendResult,
+} from "./spend";

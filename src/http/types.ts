@@ -16,6 +16,7 @@ export type ErrorCode =
   | "CONFLICT"
   | "RATE_LIMITED"
   | "PAYLOAD_TOO_LARGE"
+  | "INSUFFICIENT_CREDIT"
   | "INTERNAL";
 
 /** Everything a request may use. Built once per process (or per test). */

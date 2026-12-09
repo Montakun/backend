@@ -182,7 +182,7 @@ describe("my account", () => {
       handle: "minhthu",
       role: "user",
       locale: "vi",
-      credit: { available: 20, pending: 100 },
+      credit: { available: 23, pending: 100, tryRunCost: 1 },
     });
   });
 
@@ -229,6 +229,7 @@ describe("my account", () => {
       "select l.status, l.amount from credit_ledger l join profiles p on p.id = l.user_id where p.handle = 'minhthu' order by l.amount",
     );
     expect(rows).toEqual([
+      { status: "available", amount: 3 },
       { status: "available", amount: 20 },
       { status: "revoked", amount: 100 },
     ]);
