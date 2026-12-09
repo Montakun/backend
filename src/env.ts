@@ -49,6 +49,15 @@ const schema = z
     /** HS256 secret of the Supabase project; without it the backend uses the project JWKS. */
     SUPABASE_JWT_SECRET: optionalString,
     VIDEO_PROVIDER: z.string().default("mock"),
+    /** System AI for "Try it" images and prompt verification: mock (default) | cloudflare. */
+    AI_PROVIDER: z.enum(["mock", "cloudflare"]).default("mock"),
+    /** Cloudflare Workers AI: account id + API token with "Workers AI: Read" (+ Edit). */
+    CF_ACCOUNT_ID: optionalString,
+    CF_AI_TOKEN: optionalString,
+    CF_IMAGE_MODEL: z.string().default("@cf/black-forest-labs/flux-1-schnell"),
+    CF_LLM_MODEL: z.string().default("@cf/google/gemma-4-26b-a4b-it"),
+    /** Try-it runs per 24 h for all users together (keeps us inside the free allowance). */
+    TRY_RUN_DAILY_LIMIT: z.coerce.number().int().positive().default(150),
     CRON_SECRET: z
       .string()
       .min(16)
@@ -91,6 +100,11 @@ const schema = z
         code: "custom",
         message:
           "AUTH_MODE=dev is refused when NODE_ENV=production or on Vercel (set ALLOW_DEV_AUTH=1 for demos)",
+      });
+    if (env.AI_PROVIDER === "cloudflare" && (!env.CF_ACCOUNT_ID || !env.CF_AI_TOKEN))
+      ctx.addIssue({
+        code: "custom",
+        message: "AI_PROVIDER=cloudflare needs CF_ACCOUNT_ID and CF_AI_TOKEN",
       });
     if (env.AUTH_MODE === "supabase" && !env.SUPABASE_JWT_SECRET && !env.NEXT_PUBLIC_SUPABASE_URL)
       ctx.addIssue({

@@ -14,6 +14,8 @@ import {
   type ContentModerator,
 } from "../modules/moderation";
 import { promptRoutes, skillRoutes } from "../modules/prompts";
+import { createSystemAi, promptTryRoutes, tryRunRoutes, type SystemAi } from "../modules/tryrun";
+import { getVideoProvider, type VideoProvider } from "../modules/video";
 import {
   commentRoutes,
   leaderboardRoutes,
@@ -56,6 +58,8 @@ export interface ApiOptions {
   rateLimiter?: RateLimiter;
   turnstile?: TurnstileVerifier;
   moderator?: ContentModerator;
+  ai?: SystemAi;
+  video?: VideoProvider;
 }
 
 /**
@@ -83,6 +87,8 @@ export function createApi(options: ApiOptions = {}) {
             : memoryRateLimiter()),
         turnstile: options.turnstile ?? turnstileVerifier(env.TURNSTILE_SECRET_KEY),
         moderator: options.moderator ?? keywordModerator(),
+        ai: options.ai ?? createSystemAi(env),
+        video: options.video ?? getVideoProvider(env.VIDEO_PROVIDER),
       };
     })());
 
@@ -140,6 +146,8 @@ export function createApi(options: ApiOptions = {}) {
     .route("/prompts", promptRoutes)
     .route("/prompts", promptSocialRoutes)
     .route("/prompts", reportRoutes)
+    .route("/prompts", promptTryRoutes)
+    .route("/try-runs", tryRunRoutes)
     .route("/comments", commentRoutes)
     .route("/skills", skillRoutes)
     .route("/users", userRoutes)

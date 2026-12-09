@@ -7,6 +7,8 @@ import type { Authenticator } from "../auth";
 import type { RateLimiter } from "./rate-limit";
 import type { TurnstileVerifier } from "./turnstile";
 import type { ContentModerator } from "../modules/moderation";
+import type { SystemAi } from "../modules/tryrun";
+import type { VideoProvider } from "../modules/video";
 
 export type ErrorCode =
   | "BAD_REQUEST"
@@ -30,6 +32,10 @@ export interface AppDeps {
   rateLimiter: RateLimiter;
   turnstile: TurnstileVerifier;
   moderator: ContentModerator;
+  /** System models for "Try it" images and prompt verification. */
+  ai: SystemAi;
+  /** Video model for "Try it" on video prompts (VIDEO_PROVIDER). */
+  video: VideoProvider;
 }
 
 /** The signed-in person as the backend sees them (never sent as is). */
