@@ -116,6 +116,11 @@ export async function seedDatabase(db: Db, now = new Date()): Promise<boolean> {
         createdAt: u.createdAt,
       })
       .where(eq(s.profiles.id, u.id));
+    // The profiles trigger granted the signup Credit "now": date it at the seeded signup.
+    await db
+      .update(s.creditLedger)
+      .set({ createdAt: u.createdAt })
+      .where(eq(s.creditLedger.idempotencyKey, `signup:${u.id}`));
   }
 
   // ---------- prompts ----------

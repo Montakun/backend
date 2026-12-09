@@ -9,6 +9,8 @@ export const creditEntryType = pgEnum("credit_entry_type", [
   "spend",
   "clawback",
   "expire",
+  "grant",
+  "refund",
 ]);
 export const creditStatus = pgEnum("credit_status", ["pending", "available", "revoked"]);
 
