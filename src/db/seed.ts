@@ -69,7 +69,7 @@ export async function seedDatabase(db: Db, now = new Date()): Promise<boolean> {
     trustScore: 60 + ((i * 7) % 35),
     ...(handle === "minhthu"
       ? {
-          bio: "Drone, rice terraces and film colours. Printing tickets since Nº 000001.",
+          bio: "Drone, rice terraces and film colours. Sharing prompts since the very first one.",
           badges: ["early-printer", "top-week"],
         }
       : {}),
