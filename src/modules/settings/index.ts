@@ -29,6 +29,10 @@ export const SETTING_SCHEMAS = {
   user_daily_quota: z.number().int().min(0),
   team_daily_quota: z.number().int().min(0),
   budget_usd: z.number().min(0),
+  signup_credit: z.number().int().min(0).max(100),
+  try_run_cost: z.number().int().min(1).max(100),
+  share_reward_credit: z.number().int().min(0).max(100),
+  share_reward_daily_cap: z.number().int().min(0).max(50),
 } as const;
 export type SettingKey = keyof typeof SETTING_SCHEMAS;
 export type Settings = { [K in SettingKey]: z.infer<(typeof SETTING_SCHEMAS)[K]> };
@@ -44,6 +48,10 @@ export const DEFAULT_SETTINGS: Settings = {
   user_daily_quota: 10,
   team_daily_quota: 30,
   budget_usd: 20,
+  signup_credit: 3,
+  try_run_cost: 1,
+  share_reward_credit: 1,
+  share_reward_daily_cap: 3,
 };
 
 export const settingsPatchSchema = z

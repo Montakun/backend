@@ -19,7 +19,7 @@ const ledger = () =>
 describe("cron jobs", () => {
   it("scores likes, awards the 1,000 milestone and releases due Credit; a second run changes nothing", async () => {
     const before = await t.get("/credit/wallet", "minhthu");
-    expect(before.json).toMatchObject({ available: 20, pending: 100 });
+    expect(before.json).toMatchObject({ available: 23, pending: 100 }); // 20 + 3 signup
     expect(before.json.nextMilestones[0]).toMatchObject({
       validLikes: 997.5,
       next: { validLikes: 1000, credit: 500 },
@@ -59,7 +59,7 @@ describe("cron jobs", () => {
 
     const after = await t.get("/credit/wallet", "minhthu");
     expect(after.json).toMatchObject({
-      available: 120,
+      available: 123,
       pending: 500,
       month: { earned: 500, cap: 1000 },
     });
@@ -80,8 +80,9 @@ describe("cron jobs", () => {
     t.advance(14 * 86_400_000 + 1000);
     expect((await t.call("POST", "/internal/cron/release-credit")).json.processed).toBe(1);
     expect((await t.get("/me", "minhthu")).json.viewer.credit).toEqual({
-      available: 620,
+      available: 623,
       pending: 0,
+      tryRunCost: 1,
     });
   });
 
@@ -205,9 +206,11 @@ describe("admin", () => {
       ["reward", 20, "available"],
       ["reward", 500, "available"],
     ]);
+    // Only the signup Credit is left: it is not tied to the prompt.
     expect((await t.get("/me", "minhthu")).json.viewer.credit).toEqual({
-      available: 0,
+      available: 3,
       pending: 0,
+      tryRunCost: 1,
     });
     // Revoking again is a no-op.
     const again = await t.call("POST", "/admin/credit/revoke", {
@@ -224,7 +227,7 @@ describe("admin", () => {
         })
       ).json,
     ).toEqual({ status: "published" });
-    expect((await t.get("/me", "minhthu")).json.viewer.credit.available).toBe(0);
+    expect((await t.get("/me", "minhthu")).json.viewer.credit.available).toBe(3);
   });
 
   it("revokes a user's pending Credit", async () => {

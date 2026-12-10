@@ -6,6 +6,7 @@ import type { PromptLang } from "../../shared/core";
 import { creditBalances, revokePendingForUser } from "../credit";
 import { author, hideAllByAuthor } from "../prompts";
 import { unreadCount } from "../social";
+import { loadSettings } from "../settings";
 
 type ProfileRow = typeof s.profiles.$inferSelect;
 
@@ -81,16 +82,19 @@ export interface Viewer {
   avatarUrl?: string;
   role: "user" | "admin";
   locale: PromptLang;
-  credit: { available: number; pending: number };
+  /** tryRunCost: Credit one try-run takes, so the UI can show runs left = floor(available / cost). */
+  credit: { available: number; pending: number; tryRunCost: number };
   unreadNotifications: number;
 }
 
 /** GET /me: the only payload besides /credit/* that carries Credit numbers. */
 export async function viewerOf(deps: AppDeps, user: SessionUser): Promise<Viewer> {
-  const [credit, unread] = await Promise.all([
+  const [balances, unread, settings] = await Promise.all([
     creditBalances(deps.db, user.id),
     unreadCount(deps.db, user.id),
+    loadSettings(deps.db),
   ]);
+  const credit = { ...balances, tryRunCost: settings.try_run_cost };
   return {
     ...author(user),
     role: user.role,

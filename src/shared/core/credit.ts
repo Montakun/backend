@@ -3,7 +3,19 @@
  * Credit is internal only: there is no conversion to money, no transfer, no withdrawal.
  * The ledger is append-only; these helpers only compute what a new row should be.
  */
-export const CREDIT_ENTRY_TYPES = ["reward", "purchase", "spend", "clawback", "expire"] as const;
+/**
+ * grant: Credit the system gives (the signup try-runs). refund: a spend given back when the
+ * run it paid for failed.
+ */
+export const CREDIT_ENTRY_TYPES = [
+  "reward",
+  "purchase",
+  "spend",
+  "clawback",
+  "expire",
+  "grant",
+  "refund",
+] as const;
 export type CreditEntryType = (typeof CREDIT_ENTRY_TYPES)[number];
 export const CREDIT_STATUSES = ["pending", "available", "revoked"] as const;
 export type CreditStatus = (typeof CREDIT_STATUSES)[number];

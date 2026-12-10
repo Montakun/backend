@@ -140,7 +140,7 @@ describe("AUTH_MODE=supabase", () => {
       id: NEW_USER,
       handle: "someone",
       displayName: "Some One",
-      credit: { available: 0, pending: 0 },
+      credit: { available: 3, pending: 0, tryRunCost: 1 }, // signup try-runs
     });
     // Dev sign-in does not exist in this mode.
     expect((await t.call("POST", "/dev/sign-in", { body: { handle: "minhthu" } })).status).toBe(
