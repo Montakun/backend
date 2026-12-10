@@ -57,6 +57,32 @@ describe("feed", () => {
     expect(seen.size).toBe(15); // drafts and pending tickets never show
   });
 
+  it("gives a card its gallery only when the prompt has several results", async () => {
+    const r = await t.get<Page>("/prompts?limit=60");
+    const by = (slug: string) => r.json.items.find((i) => i.slug.startsWith(slug))!;
+    const lantern = by("hoi-an-lantern-seller") as unknown as {
+      media: { src: string };
+      gallery: { src: string; width: number; height: number }[];
+    };
+    expect(lantern.gallery.map((m) => m.src)).toEqual([
+      "/seed/lantern.jpg",
+      "/seed/lotus.jpg",
+      "/seed/dalat.jpg",
+    ]);
+    expect(lantern.gallery[0]!.src).toBe(lantern.media.src);
+    expect(lantern.gallery.every((m) => m.width > 0 && m.height > 0)).toBe(true);
+    const terraces = by("drone-over-the-mu-cang-chai") as unknown as {
+      media: { kind: string; src: string; poster: string };
+      gallery?: unknown;
+    };
+    expect(terraces.gallery).toBeUndefined();
+    expect(terraces.media).toMatchObject({
+      kind: "video",
+      src: "/seed/terraces.mp4",
+      poster: "/seed/terraces.jpg",
+    });
+  });
+
   it("filters by kind, model and language", async () => {
     const video = await t.get<Page>("/prompts?kind=video");
     expect(video.json.items.length).toBe(4);
@@ -131,9 +157,11 @@ describe("detail", () => {
       license: "cc-by-4.0",
     });
     expect(r.json.mediaAll[0]).toMatchObject({
-      src: "/seed/terraces.jpg",
-      key: "/seed/terraces.jpg",
-      mime: "image/jpeg",
+      kind: "video",
+      src: "/seed/terraces.mp4",
+      poster: "/seed/terraces.jpg",
+      key: "/seed/terraces.mp4",
+      mime: "video/mp4",
     });
     expect(r.json.related.length).toBeGreaterThan(0);
   });

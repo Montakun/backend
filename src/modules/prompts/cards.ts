@@ -37,8 +37,14 @@ export interface Card {
   commentCount: number;
   wide: boolean;
   media: Media;
+  /**
+   * Every result in order (cover first, at most GALLERY_MAX) when the prompt has more than one;
+   * absent otherwise. The feed shows them as a carousel on hover.
+   */
+  gallery?: Media[];
   publishedAt: string;
 }
+export const GALLERY_MAX = 6;
 export type CardWithStatus = Card & { status: PromptStatus };
 
 /** Columns every card query selects; `cursorTs` keeps microseconds for keyset paging. */
@@ -124,7 +130,7 @@ function spec(params: Record<string, unknown>, kind: PromptKind) {
   };
 }
 
-/** Turns rows into cards with their first media and the viewer's like/save flags (3 queries). */
+/** Turns rows into cards with their first media (and gallery) and the viewer's like/save flags (3 queries). */
 export async function buildCards(
   db: Db,
   storage: Storage,
@@ -152,8 +158,12 @@ export async function buildCards(
           .where(and(eq(s.saves.userId, viewerId), inArray(s.saves.promptId, ids)))
       : Promise.resolve([]),
   ]);
-  const first = new Map<string, typeof s.promptMedia.$inferSelect>();
-  for (const m of media) if (!first.has(m.promptId)) first.set(m.promptId, m);
+  const byPrompt = new Map<string, (typeof s.promptMedia.$inferSelect)[]>();
+  for (const m of media) {
+    const list = byPrompt.get(m.promptId);
+    if (list) list.push(m);
+    else byPrompt.set(m.promptId, [m]);
+  }
   const likedSet = new Set(liked.map((l) => l.id));
   const savedSet = new Set(saved.map((l) => l.id));
   return rows.map((r) => {
@@ -185,7 +195,15 @@ export async function buildCards(
       savedByViewer: savedSet.has(r.id),
       commentCount: r.commentCount,
       wide,
-      media: toMedia(storage, first.get(r.id)),
+      media: toMedia(storage, byPrompt.get(r.id)?.[0]),
+      ...((byPrompt.get(r.id)?.length ?? 0) > 1
+        ? {
+            gallery: byPrompt
+              .get(r.id)!
+              .slice(0, GALLERY_MAX)
+              .map((m) => toMedia(storage, m)),
+          }
+        : {}),
       publishedAt: (r.publishedAt ?? r.createdAt).toISOString(),
       status: r.status,
     };

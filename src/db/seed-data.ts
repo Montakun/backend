@@ -2,7 +2,8 @@ import { detectPromptLang, type PromptKind } from "../shared/core";
 
 /**
  * Seed tickets ported from prototype v3 (design/montaku-prompts/prototype-v3). Images are
- * real generations served by the frontend under /seed/*.jpg. Inserted by src/db/seed.ts.
+ * real generations served by the frontend under /seed/*.jpg; video tickets also have a short
+ * /seed/<img>.mp4 (the .jpg is its poster). Inserted by src/db/seed.ts.
  */
 export interface SeedRow {
   kind: PromptKind;
@@ -20,8 +21,29 @@ export interface SeedRow {
   spec: { aspect?: string; seconds?: number; label?: string };
   duration?: string;
   wide?: boolean;
+  /** Extra result images after the cover (names under /seed, .jpg), shown as a gallery. */
+  gallery?: string[];
   tags: string[];
 }
+
+/** Pixel size of every /seed/*.jpg, for gallery rows. */
+export const SEED_IMAGE_SIZE: Record<string, { width: number; height: number }> = {
+  agentfb: { width: 720, height: 540 },
+  aodai: { width: 720, height: 401 },
+  banhmi: { width: 720, height: 720 },
+  cairang: { width: 720, height: 1290 },
+  calo: { width: 720, height: 900 },
+  clip: { width: 720, height: 540 },
+  dalat: { width: 720, height: 964 },
+  diorama: { width: 720, height: 720 },
+  fisherman: { width: 720, height: 1073 },
+  landing: { width: 720, height: 960 },
+  lantern: { width: 720, height: 893 },
+  lotus: { width: 720, height: 893 },
+  pho: { width: 720, height: 1290 },
+  terraces: { width: 720, height: 1290 },
+  tiktok: { width: 720, height: 720 },
+};
 
 export const SEED: SeedRow[] = [
   {
@@ -56,6 +78,7 @@ export const SEED: SeedRow[] = [
     handle: "quanghuy",
     likes: 1932,
     img: "lantern",
+    gallery: ["lotus", "dalat"],
     tags: ["vietnam", "portrait", "night"],
     width: 720,
     height: 893,
@@ -92,6 +115,7 @@ export const SEED: SeedRow[] = [
     handle: "ducanh",
     likes: 866,
     img: "landing",
+    gallery: ["calo"],
     tags: ["landing-page", "education"],
     width: 720,
     height: 960,
@@ -129,6 +153,7 @@ export const SEED: SeedRow[] = [
     handle: "khanhvy",
     likes: 3310,
     img: "diorama",
+    gallery: ["banhmi", "tiktok"],
     tags: ["vietnam", "isometric", "cafe"],
     width: 720,
     height: 720,
@@ -165,6 +190,7 @@ export const SEED: SeedRow[] = [
     handle: "tuankiet",
     likes: 742,
     img: "fisherman",
+    gallery: ["cairang", "terraces"],
     tags: ["portrait", "vietnam"],
     width: 720,
     height: 1073,
