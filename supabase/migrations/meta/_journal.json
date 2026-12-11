@@ -22,6 +22,13 @@
       "when": 1796831284370,
       "tag": "20261209154804_credit_try_runs",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796831634884,
+      "tag": "20261209155354_tryrun_verify",
+      "breakpoints": true
     }
   ]
 }
