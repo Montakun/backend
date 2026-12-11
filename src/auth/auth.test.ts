@@ -50,6 +50,31 @@ describe("environment", () => {
     ).toBe("dev");
     expect(() => backendEnv({ AUTH_MODE: "supabase" })).toThrow(/SUPABASE_JWT_SECRET/);
   });
+  it("refuses the demo seed in production and on Supabase-hosted databases", () => {
+    const prod = {
+      NODE_ENV: "production",
+      SUPABASE_JWT_SECRET: SECRET,
+      UPLOAD_SIGNING_SECRET: LONG,
+    };
+    expect(() => backendEnv({ ...prod, SEED: "1" })).toThrow(/SEED is refused in production/);
+    expect(backendEnv({ ...prod, SEED: "0" }).SEED).toBe(false);
+    // The Docker demo (dev sign-in on a local Postgres) keeps its seed.
+    const demo = {
+      NODE_ENV: "production",
+      AUTH_MODE: "dev",
+      ALLOW_DEV_AUTH: "1",
+      SESSION_SECRET: LONG,
+    };
+    expect(backendEnv({ ...demo, SEED: "1" }).SEED).toBe(true);
+    const supabaseDb = "postgres://u:p@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres";
+    expect(() => backendEnv({ DATABASE_URL: supabaseDb, SEED: "1" })).toThrow(/Supabase-hosted/);
+    expect(backendEnv({ DATABASE_URL: supabaseDb, SEED: "1", ALLOW_DEMO_SEED: "1" }).SEED).toBe(
+      true,
+    );
+    expect(backendEnv({ DATABASE_URL: "postgres://u:p@localhost:5432/db", SEED: "1" }).SEED).toBe(
+      true,
+    );
+  });
   it("treats any Vercel deployment as production", () => {
     expect(() => backendEnv({ VERCEL_ENV: "preview", AUTH_MODE: "dev" })).toThrow(/ALLOW_DEV_AUTH/);
     const env = backendEnv({

@@ -79,12 +79,14 @@ CRON_SECRET=<giá trị CRON_SECRET trong compose.yaml> scripts/smoke.sh
 - Schema nằm ở `src/db/schema` (Drizzle). Migration SQL ở `supabase/migrations`: file do `drizzle-kit` sinh và file viết tay (RLS, trigger, RPC). Bảng nào cũng bật RLS.
 - `supabase/bootstrap.sql` tạo những thứ Supabase có sẵn (`auth.users`, `auth.uid()`, role `anon`/`authenticated`/`service_role`, schema `extensions` + `unaccent`) để migration chạy được trên Postgres thường. Trên Supabase file này không làm gì.
 - Migration đã chạy được ghi vào `supabase_migrations.schema_migrations`, cùng bảng Supabase CLI dùng, nên chạy lại không sao.
+- **Seed chỉ là dữ liệu demo** (tài khoản `@montaku.test`, prompt mẫu, dòng Credit). Production bắt đầu trống: backend từ chối `SEED=1` khi `NODE_ENV=production` (trừ bản demo Docker có `ALLOW_DEV_AUTH=1`), và `pnpm db:seed` từ chối database trên Supabase (trừ khi đặt `ALLOW_DEMO_SEED=1` cho một project staging dùng rồi bỏ). Sổ Credit chặn DELETE, nên database đã seed thì không dọn sạch được.
+- Admin production: sau khi đăng nhập Google lần đầu, chạy trong Supabase SQL Editor `update public.profiles set role = 'admin' where email = '<gmail>';`.
 - Backend kết nối bằng chủ database nên tự kiểm tra quyền trong service; RLS là lớp bảo vệ thứ hai cho ai truy cập thẳng bằng Supabase client.
 
 ## Đăng nhập (`AUTH_MODE`)
 
 - `dev` (mặc định khi chưa deploy): `/api/dev/sign-in`, `/api/dev/sign-out`, `/api/dev/users`. Khi `NODE_ENV=production` hoặc chạy trên Vercel (`VERCEL_ENV` là `production`/`preview`) backend từ chối khởi động ở chế độ này, trừ khi đặt `ALLOW_DEV_AUTH=1` (chỉ cho bản demo Docker) và `SESSION_SECRET` dài ít nhất 32 ký tự.
-- `supabase` (production): trình duyệt đăng nhập bằng Supabase Auth. Backend đọc cookie `sb-<ref>-auth-token` (kể cả dạng chia `.0`, `.1` và tiền tố `base64-`) mà frontend chuyển tiếp, hoặc header `Authorization: Bearer`. JWT được kiểm tra bằng `SUPABASE_JWT_SECRET` (HS256) hoặc JWKS của project (`NEXT_PUBLIC_SUPABASE_URL/auth/v1/.well-known/jwks.json`). Token phải có `aud=authenticated` và `iss=NEXT_PUBLIC_SUPABASE_URL/auth/v1`. Người dùng mới chưa có profile thì backend tạo.
+- `supabase` (production): trình duyệt đăng nhập bằng Supabase Auth. Backend đọc cookie `sb-<ref>-auth-token` (kể cả dạng chia `.0`, `.1` và tiền tố `base64-`) mà frontend chuyển tiếp, hoặc header `Authorization: Bearer`. JWT được kiểm tra bằng `SUPABASE_JWT_SECRET` (HS256) hoặc JWKS của project (`NEXT_PUBLIC_SUPABASE_URL/auth/v1/.well-known/jwks.json`). Token phải có `aud=authenticated` và `iss=NEXT_PUBLIC_SUPABASE_URL/auth/v1`. Người dùng mới chưa có profile thì backend tạo. Handle công khai (`/u/<handle>`) lấy từ tên hiển thị, bỏ dấu (`Phúc Trần` → `phuctran`), không bao giờ lấy từ email; trùng thì thêm 4 số ngẫu nhiên.
 
 ## Cron
 
