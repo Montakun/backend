@@ -1,7 +1,7 @@
 # Montaku backend + Postgres 17, for local work and demos:
 #   docker compose up --build
 # then http://localhost:4000/api/health. Data lives in the named volumes (docker compose down -v resets it).
-# Production runs on Vercel + Supabase; this file is not a production setup.
+# Production runs on Fly.io (fly.toml) + Supabase; this file is not a production setup.
 
 name: montaku-backend
 

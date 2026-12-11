@@ -104,12 +104,17 @@ export function toPage<R, T>(
 }
 
 /**
- * Client IP for rate limiting anonymous callers. X-Forwarded-For / X-Real-IP are
- * trusted only when TRUST_PROXY is on (default on Vercel); otherwise anyone could
- * forge a fresh bucket per request, so we use the socket address.
+ * Client IP for rate limiting anonymous callers. Proxy headers are trusted only when
+ * TRUST_PROXY is on (default on Vercel and Fly.io); otherwise anyone could forge a fresh
+ * bucket per request, so we use the socket address. On Fly.io only Fly-Client-IP is read:
+ * Fly Proxy appends to X-Forwarded-For, so its first hop is whatever the client sent.
  */
 export function clientIp(c: Ctx): string {
-  if (c.get("deps").env.trustProxy) {
+  const env = c.get("deps").env;
+  if (env.trustProxy && env.onFly) {
+    const fly = c.req.header("fly-client-ip")?.trim();
+    if (fly) return fly;
+  } else if (env.trustProxy) {
     const forwarded =
       c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip")?.trim();
     if (forwarded) return forwarded;

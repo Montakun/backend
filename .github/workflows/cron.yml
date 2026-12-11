@@ -1,0 +1,38 @@
+name: Cron (production)
+
+# Runs the backend's periodic jobs (score likes → award milestones → release Credit) every hour.
+# Each run is idempotent, so a late or doubled run is harmless. Also keeps the Supabase Free
+# project active (it pauses after 7 days without database activity).
+# Needs: variable BACKEND_PUBLIC_URL and secret CRON_SECRET in the production environment.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cron-production
+  cancel-in-progress: false
+
+jobs:
+  cron:
+    name: POST /api/internal/cron/all
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - name: Call the cron endpoint
+        env:
+          BACKEND_PUBLIC_URL: ${{ vars.BACKEND_PUBLIC_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$BACKEND_PUBLIC_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::error::Set variable BACKEND_PUBLIC_URL and secret CRON_SECRET in the production environment."
+            exit 1
+          fi
+          curl -fsS --retry 3 --retry-delay 15 --retry-all-errors --max-time 120 \
+            -X POST -H "Authorization: Bearer $CRON_SECRET" \
+            "$BACKEND_PUBLIC_URL/api/internal/cron/all"
+          echo

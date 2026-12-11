@@ -1,0 +1,51 @@
+name: Rollback (Fly.io)
+
+# Put an earlier release back on production: Fly.io runs ghcr.io/montakun/backend:<tag> again.
+# Actions → Rollback (Fly.io) → Run workflow → tag (e.g. v0.1.0). Only the image changes: database
+# migrations are not undone, so roll back only to a release whose code works with the current schema.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag already published to GHCR (e.g. v0.1.0)"
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: fly-production
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    name: Deploy ${{ inputs.tag }} to production (Fly.io)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: production
+      url: ${{ vars.BACKEND_PUBLIC_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is a release tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then echo "::error::Not a release tag: $TAG"; exit 1; fi
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "::error::Tag $TAG does not exist"; exit 1
+          fi
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Deploy and check /api/health
+        env:
+          TAG: ${{ inputs.tag }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FLY_APP: ${{ vars.FLY_APP }}
+          BACKEND_PUBLIC_URL: ${{ vars.BACKEND_PUBLIC_URL }}
+        run: scripts/fly-deploy.sh "$TAG"
