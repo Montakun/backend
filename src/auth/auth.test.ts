@@ -195,6 +195,21 @@ describe("client IP", () => {
     expect((await copy(t, "203.0.113.2")).status).toBe(204);
     expect((await copy(t, "203.0.113.1")).status).toBe(429);
   }, 30_000);
+
+  it("reads only Fly-Client-IP on Fly.io (X-Forwarded-For can be forged there)", async () => {
+    expect(backendEnv({ FLY_APP_NAME: "montaku-backend" }).trustProxy).toBe(true);
+    const t = await createTestApi({
+      env: { RATE_LIMIT_PER_MINUTE: "1", FLY_APP_NAME: "montaku-backend" },
+    });
+    const flyCopy = (flyIp: string, forged: string) =>
+      t.call("POST", "/prompts/00000000-0000-4000-8000-000000000476/copy", {
+        headers: { "fly-client-ip": flyIp, "x-forwarded-for": forged },
+      });
+    expect((await flyCopy("198.51.100.7", "203.0.113.1")).status).toBe(204);
+    // A forged X-Forwarded-For does not buy a new bucket.
+    expect((await flyCopy("198.51.100.7", "203.0.113.2")).status).toBe(429);
+    expect((await flyCopy("198.51.100.8", "203.0.113.2")).status).toBe(204);
+  }, 30_000);
 });
 
 describe("rate limiting", () => {

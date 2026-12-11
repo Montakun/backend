@@ -22,9 +22,12 @@ const schema = z
     VERCEL_ENV: optionalString,
     /** Set to "1" by Vercel. */
     VERCEL: optionalString,
+    /** Set by Fly.io on every Machine: the app name. */
+    FLY_APP_NAME: optionalString,
     /**
      * Trust X-Forwarded-For / X-Real-IP for the client IP (rate limits, Turnstile).
-     * Default: on behind Vercel, off otherwise (the socket address is used).
+     * Default: on behind Vercel or Fly.io, off otherwise (the socket address is used).
+     * On Fly.io the client IP comes from Fly-Client-IP, which Fly Proxy sets.
      */
     TRUST_PROXY: z.enum(["0", "1", "true", "false"]).optional(),
     /** Unset → PGlite in process (migrations + seed at start). Set → real Postgres. */
@@ -87,9 +90,10 @@ const schema = z
     return {
       ...env,
       deployed,
+      onFly: !!env.FLY_APP_NAME,
       trustProxy: env.TRUST_PROXY
         ? env.TRUST_PROXY === "1" || env.TRUST_PROXY === "true"
-        : !!env.VERCEL,
+        : !!env.VERCEL || !!env.FLY_APP_NAME,
       AUTH_MODE: env.AUTH_MODE ?? (deployed ? "supabase" : "dev"),
     };
   })

@@ -1,6 +1,6 @@
 # Montaku backend
 
-Một backend chung cho **Montaku Prompts** và **Montaku Video**. Đây là một modular monolith viết bằng TypeScript + [Hono](https://hono.dev), mọi endpoint nằm dưới `/api`, chạy trên Vercel Functions. Dữ liệu ở Supabase (Postgres + Auth + RLS), file ở Cloudflare R2. Khi phát triển thì không cần gì cả: Postgres chạy bằng PGlite ngay trong process.
+Một backend chung cho **Montaku Prompts** và **Montaku Video**. Đây là một modular monolith viết bằng TypeScript + [Hono](https://hono.dev), mọi endpoint nằm dưới `/api`, chạy production trên Fly.io (một máy luôn bật ở Singapore, xem `fly.toml`). Dữ liệu ở Supabase (Postgres + Auth + RLS), file ở Cloudflare R2. Khi phát triển thì không cần gì cả: Postgres chạy bằng PGlite ngay trong process.
 
 Frontend gọi backend qua HTTP: [frontend-prompts](https://github.com/Montakun/frontend-prompts) và [frontend-video](https://github.com/Montakun/frontend-video) chuyển mọi `/api/*` sang đây.
 
@@ -169,5 +169,13 @@ Mỗi module chỉ lộ ra qua `index.ts`, và ESLint chặn import thẳng vào
   ```bash
   git tag v0.1.0 && git push origin v0.1.0
   ```
-  CI chạy lại các bước kiểm tra. Nếu tag không nằm trên `main` thì CI dừng, còn nếu qua hết thì CI đẩy image lên `ghcr.io/montakun/backend:<tag>` và `:latest` (job `Publish image (GHCR)`, job duy nhất có quyền `packages: write`) và deploy lên Vercel.
-- **Cài đặt một lần cho deploy:** tạo project trên Vercel cho repo này (framework Hono, nhập env theo `.env.example`), rồi thêm ba secret vào GitHub (Settings → Secrets and variables → Actions): `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`. File `vercel.json` tắt tự deploy theo git, nên chỉ tag mới deploy.
+  CI chạy lại các bước kiểm tra. Nếu tag không nằm trên `main` thì CI dừng, còn nếu qua hết thì CI đẩy image lên `ghcr.io/montakun/backend:<tag>` và `:latest` (job `Publish image (GHCR)`, job duy nhất có quyền `packages: write`), rồi job `Deploy to production (Fly.io)` chép image đó sang `registry.fly.io` và chạy `flyctl deploy` (`scripts/fly-deploy.sh`). Fly bật máy mới, chờ `/api/health` xanh rồi mới tắt máy cũ (bluegreen), sau đó CI kiểm tra `/api/health` trên URL công khai báo `postgres` + `supabase`.
+- **Cài đặt một lần cho deploy (Fly.io):**
+  1. Cài [flyctl](https://fly.io/docs/flyctl/install/), `fly auth signup` (thêm thẻ để có 5 USD usage miễn phí mỗi tháng), rồi trong repo này: `fly apps create montaku-backend` (đổi tên thì sửa `app` trong `fly.toml` và đặt variable `FLY_APP`).
+  2. Nhập secret của app, ví dụ `fly secrets set --stage DATABASE_URL=... NEXT_PUBLIC_SUPABASE_URL=... SUPABASE_JWT_SECRET=... SESSION_SECRET=... CRON_SECRET=... R2_ACCOUNT_ID=... R2_ACCESS_KEY_ID=... R2_SECRET_ACCESS_KEY=... R2_BUCKET=... R2_PUBLIC_BASE_URL=...` (các biến không bí mật như `NODE_ENV`, `AUTH_MODE`, `DB_MIGRATE` đã nằm trong `fly.toml`). `DATABASE_URL` dùng Supabase session pooler (cổng 5432); Fly có IPv6 nên kết nối thẳng cũng được. Chạy thử ảnh và verify prompt dùng Cloudflare Workers AI qua HTTP, không cần deploy model: thêm `AI_PROVIDER=cloudflare CF_ACCOUNT_ID=... CF_AI_TOKEN=...` (token có quyền Workers AI) vào cùng lệnh `fly secrets set`.
+  3. Tạo deploy token: `fly tokens create deploy -a montaku-backend -x 999999h`. Trong GitHub → Settings → Environments → `production`: secret `FLY_API_TOKEN`, `CRON_SECRET`; variable `BACKEND_PUBLIC_URL` (vd. `https://montaku-backend.fly.dev` hoặc `https://api.<domain>` sau khi `fly certs add api.<domain>`) và `FLY_APP` nếu đổi tên app.
+  4. Gắn tag `v*` đầu tiên như trên. Máy `shared-cpu-1x` 512MB ở `sin`, không bao giờ ngủ (`auto_stop_machines = "off"`, `min_machines_running = 1`).
+- **Rollback:** Actions → `Rollback (Fly.io)` → Run workflow, nhập tag cũ (vd. `v0.1.0`). Migration không bị đảo ngược. Cách nhanh hơn khi đang có sự cố: `fly releases -a montaku-backend` rồi `fly deploy --image registry.fly.io/montaku-backend:<tag cũ>`.
+- **Cron production:** workflow `Cron (production)` gọi `POST /api/internal/cron/all` mỗi giờ (phút 17).
+- **IP người dùng:** trên Fly (`FLY_APP_NAME` có sẵn trong máy) backend chỉ đọc `Fly-Client-IP`, vì `X-Forwarded-For` có thể bị giả.
+- Entry `src/index.ts` + `vercel.json` vẫn giữ để có thể chạy backend trên Vercel Functions nếu cần, nhưng CI không còn deploy lên Vercel.
