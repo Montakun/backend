@@ -36,8 +36,10 @@ const schema = z
     PGLITE_DATA_DIR: optionalString,
     /** Postgres only: apply supabase/bootstrap.sql + migrations at start. */
     DB_MIGRATE: flag,
-    /** Postgres only: insert the seed at start if it is missing. */
+    /** Postgres only: insert the seed at start if it is missing. Refused in production (seedBlockedReason). */
     SEED: flag,
+    /** Allow the demo seed on a Supabase-hosted database (a throwaway staging project only). */
+    ALLOW_DEMO_SEED: flag,
     /** dev (default unless NODE_ENV=production) | supabase */
     AUTH_MODE: z.enum(["dev", "supabase"]).optional(),
     ALLOW_DEV_AUTH: flag,
@@ -110,6 +112,8 @@ const schema = z
         code: "custom",
         message: "AI_PROVIDER=cloudflare needs CF_ACCOUNT_ID and CF_AI_TOKEN",
       });
+    const seedBlocked = env.SEED ? seedBlockedReason(env) : null;
+    if (seedBlocked) ctx.addIssue({ code: "custom", message: seedBlocked });
     if (env.AUTH_MODE === "supabase" && !env.SUPABASE_JWT_SECRET && !env.NEXT_PUBLIC_SUPABASE_URL)
       ctx.addIssue({
         code: "custom",
@@ -138,6 +142,32 @@ export function backendEnv(source: Record<string, string | undefined> = process.
   if (source !== process.env) return schema.parse(source);
   cached ??= schema.parse(process.env);
   return cached;
+}
+
+/**
+ * Why the demo seed (test accounts @montaku.test, sample prompts, Credit rows) must not be written,
+ * or null when it may. Production data starts clean: the seed is for local, test, CI and the Docker
+ * demo only, and the Credit ledger refuses DELETE, so a seeded database cannot be cleaned later.
+ */
+export function seedBlockedReason(env: {
+  deployed: boolean;
+  ALLOW_DEV_AUTH: boolean;
+  ALLOW_DEMO_SEED: boolean;
+  DATABASE_URL?: string;
+}): string | null {
+  if (env.deployed && !env.ALLOW_DEV_AUTH)
+    return "SEED is refused in production: the seed holds test accounts and demo data (the Docker demo sets ALLOW_DEV_AUTH=1)";
+  if (env.DATABASE_URL && !env.ALLOW_DEMO_SEED && isSupabaseHost(env.DATABASE_URL))
+    return "Refusing to seed a Supabase-hosted database; set ALLOW_DEMO_SEED=1 only for a throwaway staging project";
+  return null;
+}
+
+function isSupabaseHost(databaseUrl: string): boolean {
+  try {
+    return /(^|\.)supabase\.(co|com)$/i.test(new URL(databaseUrl).hostname);
+  } catch {
+    return false;
+  }
 }
 
 export const sessionSecret = (env: BackendEnv) => env.SESSION_SECRET ?? DEV_SECRET;

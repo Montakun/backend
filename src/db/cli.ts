@@ -1,4 +1,4 @@
-import { backendEnv } from "../env";
+import { backendEnv, seedBlockedReason } from "../env";
 import { applyMigrations, openPglite, openPostgres, seedDatabase } from "./index";
 
 // pnpm db:migrate | pnpm db:seed — against DATABASE_URL (or a throwaway PGlite to try them out).
@@ -9,6 +9,11 @@ try {
 }
 const command = process.argv[2];
 const env = backendEnv();
+const seedBlocked = command === "seed" ? seedBlockedReason(env) : null;
+if (seedBlocked) {
+  console.error(seedBlocked);
+  process.exit(1);
+}
 const database = env.DATABASE_URL
   ? openPostgres(env.DATABASE_URL)
   : await openPglite(env.PGLITE_DATA_DIR);

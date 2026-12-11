@@ -20,10 +20,23 @@ const toSession = (p: ProfileRow): SessionUser => ({
   locale: p.locale,
 });
 
-function handleFrom(identity: AuthIdentity) {
-  const base = (identity.email?.split("@")[0] ?? "user").toLowerCase().replace(/[^a-z0-9_]/g, "");
-  return (base.length < 3 ? `${base}user` : base).slice(0, 20);
+/**
+ * Public handle from the display name, never from the email (it would show a Gmail address in
+ * every profile URL): "Phúc Trần" → "phuctran", no usable name → "user". Mirrors the
+ * handle_new_user() trigger (supabase/migrations/20261211070000_handle_from_name.sql).
+ */
+export function handleFrom(displayName: string | undefined) {
+  const base = (displayName ?? "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, "");
+  return (base.length < 3 ? "user" : base).slice(0, 20);
 }
+
+const randomSuffix = () => String(1000 + Math.floor(Math.random() * 9000));
 
 /**
  * The profile behind a verified identity. On Supabase the auth trigger made it already; if it is
@@ -57,9 +70,9 @@ async function ensureProfile(db: Db, identity: AuthIdentity): Promise<ProfileRow
     .catch(() => undefined);
   let [p] = await db.select().from(s.profiles).where(eq(s.profiles.id, identity.userId));
   if (p) return p;
-  const base = handleFrom(identity);
+  const base = handleFrom(identity.displayName);
   for (let n = 0; n < 50 && !p; n++) {
-    const handle = n ? `${base}${n}` : base;
+    const handle = n ? `${base}${randomSuffix()}` : base;
     [p] = await db
       .insert(s.profiles)
       .values({

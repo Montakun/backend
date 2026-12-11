@@ -21,7 +21,7 @@ const db = {
 beforeAll(async () => {
   database = await createTestDb({ seed: false });
   await db.exec(`
-    insert into auth.users (id, email, raw_user_meta_data) values ('${UID}', 'minh.thu@example.com', '{"full_name":"Minh Thư"}');
+    insert into auth.users (id, email, raw_user_meta_data) values ('${UID}', 'thu.nguyen.1990@example.com', '{"full_name":"Minh Thư"}');
     insert into prompts (slug, author_id, kind, title, prompt_text, lang, model, status, published_at)
     values ('pho-1', '${UID}', 'video', 'Bát phở', 'Bát phở bốc khói', 'vi', 'kling', 'published', now());
     set request.jwt.claim.sub = '${UID}';
@@ -29,7 +29,7 @@ beforeAll(async () => {
 }, 60_000);
 
 describe("supabase migrations", () => {
-  it("creates a profile with a handle for each new auth user", async () => {
+  it("creates a profile with a handle from the name, never from the email", async () => {
     const { rows } = await db.query<{ handle: string }>("select handle from profiles");
     expect(rows).toEqual([{ handle: "minhthu" }]);
   });
@@ -114,4 +114,19 @@ describe("migration runner", () => {
       await fresh.close();
     }
   }, 30_000);
+
+  it("strips Vietnamese diacritics, adds a random suffix when taken, and falls back to user", async () => {
+    await db.exec(`
+      insert into auth.users (id, email, raw_user_meta_data) values
+        ('00000000-0000-4000-a000-000000000801', 'p1@example.com', '{"full_name":"Phúc Trần Đức"}'),
+        ('00000000-0000-4000-a000-000000000802', 'p2@example.com', '{"full_name":"Phúc Trần Đức"}'),
+        ('00000000-0000-4000-a000-000000000803', 'secret.gmail.name@example.com', '{}');
+    `);
+    const { rows } = await db.query<{ email: string; handle: string }>(
+      "select email, handle from profiles where email like 'p%' or email like 'secret%' order by email",
+    );
+    expect(rows[0]!.handle).toBe("phuctranduc");
+    expect(rows[1]!.handle).toMatch(/^phuctranduc\d{4}$/);
+    expect(rows[2]!.handle).toBe("user");
+  });
 });
