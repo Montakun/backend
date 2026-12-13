@@ -15,12 +15,19 @@ end $$;
 create schema if not exists auth;
 
 -- Only the columns the backend and the migrations touch; Supabase's real table has many more.
-create table if not exists auth.users (
-  id uuid primary key,
-  email text,
-  raw_user_meta_data jsonb,
-  created_at timestamptz not null default now()
-);
+-- Guarded by to_regclass, not "if not exists": Postgres checks CREATE on the schema before it
+-- looks for the table, and on Supabase the postgres role has no CREATE on schema auth.
+do $$
+begin
+  if to_regclass('auth.users') is null then
+    create table auth.users (
+      id uuid primary key,
+      email text,
+      raw_user_meta_data jsonb,
+      created_at timestamptz not null default now()
+    );
+  end if;
+end $$;
 
 -- auth.uid() reads the caller's id from the same settings PostgREST sets on Supabase.
 do $$
@@ -42,8 +49,13 @@ end $$;
 
 -- Where migrations applied by the backend are recorded (same table the Supabase CLI uses).
 create schema if not exists supabase_migrations;
-create table if not exists supabase_migrations.schema_migrations (
-  version text primary key,
-  statements text[],
-  name text
-);
+do $$
+begin
+  if to_regclass('supabase_migrations.schema_migrations') is null then
+    create table supabase_migrations.schema_migrations (
+      version text primary key,
+      statements text[],
+      name text
+    );
+  end if;
+end $$;
