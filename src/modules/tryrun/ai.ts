@@ -61,7 +61,7 @@ export function createSystemAi(env: AiEnv, fetcher: typeof fetch = fetch): Syste
     return {
       image: cloudflareImage(run, env.CF_IMAGE_MODEL),
       verifier: llmVerifier(env.CF_LLM_MODEL, (messages) =>
-        run(env.CF_LLM_MODEL, { messages, max_tokens: 400, temperature: 0 }).then(textOf),
+        run(env.CF_LLM_MODEL, { messages, max_tokens: 1200, temperature: 0 }).then(textOf),
       ),
     };
   }
@@ -172,18 +172,30 @@ export function llmVerifier(model: string, chat: Chat): PromptVerifier {
 
 /** Tolerant JSON read of the model's answer; throws when there is no usable verdict. */
 export function parseVerdict(text: string): VerifyResult {
-  const match = /\{[\s\S]*\}/.exec(text);
-  if (!match) throw new Error("Verifier answer has no JSON");
-  const raw = JSON.parse(match[0]) as { verdict?: unknown; reasons?: unknown; summary?: unknown };
-  const verdict = String(raw.verdict ?? "").toLowerCase();
-  if (verdict !== "valid" && verdict !== "invalid")
-    throw new Error("Verifier answer has no verdict");
-  const reasons = (Array.isArray(raw.reasons) ? raw.reasons : [])
-    .filter((r): r is string => typeof r === "string" && r.trim().length > 0)
-    .map((r) => r.trim().slice(0, 300))
-    .slice(0, 3);
-  const summary = typeof raw.summary === "string" ? raw.summary.trim().slice(0, 300) : "";
-  return { verdict, reasons, summary };
+  // Reasoning models may write text (even braces) before the answer, so try every
+  // {...} span from the last one backwards and keep the first that has a verdict.
+  const starts: number[] = [];
+  for (let i = text.indexOf("{"); i !== -1; i = text.indexOf("{", i + 1)) starts.push(i);
+  if (starts.length === 0) throw new Error(`Verifier answer has no JSON: ${text.slice(0, 120)}`);
+  const end = text.lastIndexOf("}");
+  for (const start of starts.reverse()) {
+    if (end <= start) continue;
+    let raw: { verdict?: unknown; reasons?: unknown; summary?: unknown };
+    try {
+      raw = JSON.parse(text.slice(start, end + 1));
+    } catch {
+      continue;
+    }
+    const verdict = String(raw?.verdict ?? "").toLowerCase();
+    if (verdict !== "valid" && verdict !== "invalid") continue;
+    const reasons = (Array.isArray(raw.reasons) ? raw.reasons : [])
+      .filter((r): r is string => typeof r === "string" && r.trim().length > 0)
+      .map((r) => r.trim().slice(0, 300))
+      .slice(0, 3);
+    const summary = typeof raw.summary === "string" ? raw.summary.trim().slice(0, 300) : "";
+    return { verdict, reasons: reasons.length ? reasons : summary ? [summary] : [], summary };
+  }
+  throw new Error(`Verifier answer has no verdict: ${text.slice(0, 120)}`);
 }
 
 // ---------------------------------------------------------------------------

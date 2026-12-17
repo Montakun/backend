@@ -106,6 +106,15 @@ describe("llm verifier", () => {
     expect(() => parseVerdict("I think it is fine")).toThrow();
   });
 
+  it("skips braces in reasoning text and falls back to the summary for reasons", () => {
+    expect(
+      parseVerdict(
+        'Thinking: the {subject} is clear.\n{"verdict":"valid","reasons":[],"summary":"Usable."}',
+      ),
+    ).toEqual({ verdict: "valid", reasons: ["Usable."], summary: "Usable." });
+    expect(() => parseVerdict('{"verdict":"valid","reasons":["cut off')).toThrow(/no verdict/);
+  });
+
   it("sends the prompt as data and asks for the author's language", async () => {
     let seen = "";
     const v = llmVerifier("m", async (msgs) => {

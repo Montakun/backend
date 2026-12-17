@@ -405,6 +405,8 @@ type Check = {
   reasons: string[];
   summary: string;
   latencyMs: number;
+  /** Why the checker failed (verdict "error"), for /check-prompts. */
+  error?: string;
 };
 
 /** The system LLM's verdict on one prompt; a checker failure is "error" and changes nothing. */
@@ -428,8 +430,15 @@ async function verifyItem(
     });
     return { ...r, latencyMs: Date.now() - started };
   } catch (err) {
-    console.error("import verify failed", err instanceof Error ? err.message : err);
-    return { verdict: "error", reasons: [], summary: "", latencyMs: Date.now() - started };
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("import verify failed", message);
+    return {
+      verdict: "error",
+      reasons: [],
+      summary: "",
+      latencyMs: Date.now() - started,
+      error: message.slice(0, 200),
+    };
   }
 }
 
@@ -475,6 +484,7 @@ export async function checkPrompts(deps: AppDeps, input: z.infer<typeof checkPro
       verdict: check.verdict,
       reasons: check.reasons,
       summary: check.summary,
+      ...(check.error ? { checkError: check.error } : {}),
     };
     if (item.generate && item.kind === "image") {
       try {
