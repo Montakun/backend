@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
@@ -12,18 +14,14 @@ import {
   adminRoutes,
   keywordModerator,
   reportRoutes,
-  visionScanner,
+  nsfwScanner,
+  onnxClassifier,
   type ContentModerator,
   type MediaScanner,
+  type NsfwModelMeta,
 } from "../modules/moderation";
 import { promptRoutes, skillRoutes } from "../modules/prompts";
-import {
-  cloudflareVisionAsk,
-  createSystemAi,
-  promptTryRoutes,
-  tryRunRoutes,
-  type SystemAi,
-} from "../modules/tryrun";
+import { createSystemAi, promptTryRoutes, tryRunRoutes, type SystemAi } from "../modules/tryrun";
 import { getVideoProvider, type VideoProvider } from "../modules/video";
 import {
   commentRoutes,
@@ -59,24 +57,31 @@ function sqlState(err: unknown): string | undefined {
 }
 
 /**
- * The vision NSFW scan of uploaded images (MEDIA_SCAN; auto = on with AI_PROVIDER=cloudflare).
- * Files are read back from local storage or from the public R2 URL.
+ * The NSFW scan of uploaded images with Montaku's ONNX classifier (MEDIA_SCAN; auto = on when
+ * deployed and the model file is there). Files are read back from local storage or the public R2 URL.
  */
 export function mediaScanners(env: BackendEnv, storage: Storage): MediaScanner[] {
-  const on =
-    env.MEDIA_SCAN === "cloudflare" ||
-    (env.MEDIA_SCAN === "auto" && env.AI_PROVIDER === "cloudflare");
-  if (!on || !env.CF_ACCOUNT_ID || !env.CF_AI_TOKEN) return [];
+  if (env.MEDIA_SCAN === "off" || (env.MEDIA_SCAN === "auto" && !env.deployed)) return [];
+  const dir = resolve(env.MEDIA_SCAN_MODEL_DIR);
+  const modelPath = join(dir, "moderation.int8.onnx");
+  const metaPath = join(dir, "moderation.meta.json");
+  if (!existsSync(modelPath) || !existsSync(metaPath)) {
+    if (env.MEDIA_SCAN === "onnx") throw new Error(`MEDIA_SCAN=onnx: no model in ${dir}`);
+    console.warn(`media scan off: no model in ${dir}`);
+    return [];
+  }
+  const meta = JSON.parse(readFileSync(metaPath, "utf8")) as NsfwModelMeta;
   const read = async (key: string) => {
     if (storage.local && !/^https?:\/\//.test(key)) return storage.local.read(key);
     const res = await fetch(storage.publicUrl(key), { signal: AbortSignal.timeout(20_000) });
     return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
   };
   return [
-    visionScanner({
-      ask: cloudflareVisionAsk(env.CF_ACCOUNT_ID, env.CF_AI_TOKEN, env.CF_VISION_MODEL),
+    nsfwScanner({
+      classify: onnxClassifier(modelPath, meta),
+      classes: meta.classes,
       read,
-      threshold: env.MEDIA_SCAN_THRESHOLD,
+      threshold: env.MEDIA_SCAN_THRESHOLD ?? meta.sensitive_threshold,
       videoWithoutPoster: env.MEDIA_SCAN_VIDEO,
     }),
   ];

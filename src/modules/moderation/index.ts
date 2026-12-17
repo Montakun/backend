@@ -5,5 +5,5 @@ export {
   type MediaScanner,
   type ScannedMedia,
 } from "./checker";
-export { visionScanner, type VisionAsk } from "./vision";
+export { nsfwScanner, onnxClassifier, type NsfwModelMeta } from "./nsfw";
 export { logModerationAction } from "./log";

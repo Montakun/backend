@@ -42,4 +42,5 @@ kill_timeout = "10s"
 
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "512mb"
+  # 1 GB: the NSFW image model (ONNX, loaded on the first scan) adds about 200 MB.
+  memory = "1gb"

@@ -62,13 +62,15 @@ const schema = z
     CF_IMAGE_MODEL: z.string().default("@cf/black-forest-labs/flux-1-schnell"),
     CF_LLM_MODEL: z.string().default("@cf/google/gemma-4-26b-a4b-it"),
     /**
-     * NSFW check of uploaded images at publish time with a Workers AI vision model.
-     * auto (default): on when AI_PROVIDER=cloudflare. A flagged prompt waits in the review queue.
+     * NSFW check of uploaded images at publish time with Montaku's own ONNX classifier
+     * (models/moderation.int8.onnx). auto (default): on when deployed. A flagged prompt waits
+     * in the review queue.
      */
-    MEDIA_SCAN: z.enum(["auto", "off", "cloudflare"]).default("auto"),
-    CF_VISION_MODEL: z.string().default("@cf/meta/llama-4-scout-17b-16e-instruct"),
-    /** Model confidence (0–1) at which an image is flagged (a sexualised minor: always 0.3). */
-    MEDIA_SCAN_THRESHOLD: z.coerce.number().min(0).max(1).default(0.6),
+    MEDIA_SCAN: z.enum(["auto", "off", "onnx"]).default("auto"),
+    /** Folder with moderation.int8.onnx + moderation.meta.json. */
+    MEDIA_SCAN_MODEL_DIR: z.string().default("models"),
+    /** Summed probability of the sensitive classes at which an image is flagged (default: model's own, 0.5). */
+    MEDIA_SCAN_THRESHOLD: z.coerce.number().min(0).max(1).optional(),
     /** A video without a poster frame cannot be scanned: review (default) or allow. */
     MEDIA_SCAN_VIDEO: z.enum(["review", "allow"]).default("review"),
     /** Try-it runs per 24 h for all users together (keeps us inside the free allowance). */
@@ -127,11 +129,6 @@ const schema = z
         code: "custom",
         message:
           "AUTH_MODE=dev is refused when NODE_ENV=production or on Vercel (set ALLOW_DEV_AUTH=1 for demos)",
-      });
-    if (env.MEDIA_SCAN === "cloudflare" && (!env.CF_ACCOUNT_ID || !env.CF_AI_TOKEN))
-      ctx.addIssue({
-        code: "custom",
-        message: "MEDIA_SCAN=cloudflare needs CF_ACCOUNT_ID and CF_AI_TOKEN",
       });
     if (env.AI_PROVIDER === "cloudflare" && (!env.CF_ACCOUNT_ID || !env.CF_AI_TOKEN))
       ctx.addIssue({

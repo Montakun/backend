@@ -114,36 +114,6 @@ function cloudflareImage(run: Runner, model: string): ImageGenerator {
   };
 }
 
-/**
- * Asks a Workers AI vision model (default Llama 4 Scout) about one image, for the NSFW media
- * scan in moderation/vision.ts. OpenAI-style content parts with a base64 data URL.
- */
-export function cloudflareVisionAsk(
-  accountId: string,
-  token: string,
-  model: string,
-  fetcher: typeof fetch = fetch,
-) {
-  const run = cloudflareRunner(accountId, token, fetcher);
-  return async (system: string, imageDataUrl: string) =>
-    textOf(
-      await run(model, {
-        messages: [
-          { role: "system", content: system },
-          {
-            role: "user",
-            content: [
-              { type: "text", text: "Classify this image. Answer with the JSON object only." },
-              { type: "image_url", image_url: { url: imageDataUrl } },
-            ],
-          },
-        ],
-        max_tokens: 60,
-        temperature: 0,
-      }),
-    );
-}
-
 /** Text of a chat result: Workers AI answers { response } or OpenAI-style { choices }. */
 function textOf(result: unknown): string {
   const r = result as {
