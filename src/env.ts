@@ -91,6 +91,11 @@ const schema = z
       .string()
       .regex(/^[a-z0-9_]{3,30}$/)
       .default("montaku_curator"),
+    /** Run the system LLM check on every imported prompt; "invalid" goes to the review queue. */
+    IMPORT_VERIFY: z
+      .enum(["0", "1"])
+      .default("1")
+      .transform((v) => v === "1"),
     TURNSTILE_SECRET_KEY: optionalString,
     UPSTASH_REDIS_REST_URL: optionalString,
     UPSTASH_REDIS_REST_TOKEN: optionalString,

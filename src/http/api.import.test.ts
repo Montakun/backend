@@ -164,6 +164,60 @@ describe("content import", () => {
     expect(bad.status).toBe(400);
   });
 
+  it("sends prompts the system check calls invalid to the review queue, with its reasons", async () => {
+    const text = "results very satisfying";
+    const junk = {
+      ...item("unused", {
+        kind: "agent",
+        model: "Any LLM",
+        title: "Using frontier models to train local models",
+        promptText: text,
+        contentHash: sha(text),
+        source: { platform: "reddit", url: "https://www.reddit.com/r/ai/comments/junk1/" },
+      }),
+      media: [],
+      params: {},
+    };
+    const r = await t.call("POST", "/internal/import/prompts", { body: { items: [junk] } });
+    expect(r.json.results[0]).toMatchObject({
+      result: "created",
+      status: "pending_review",
+      check: { verdict: "invalid" },
+    });
+    const [v] = await t.db
+      .select()
+      .from(s.promptVerifications)
+      .where(eq(s.promptVerifications.promptId, r.json.results[0].id));
+    expect(v).toMatchObject({ verdict: "invalid" });
+    expect(v!.reasons.length).toBeGreaterThan(0);
+  });
+
+  it("spot-checks prompts with the system models without saving them", async () => {
+    const before = (await t.db.select({ id: s.prompts.id }).from(s.prompts)).length;
+    const r = await t.call("POST", "/internal/import/check-prompts", {
+      body: {
+        items: [
+          {
+            ref: "a",
+            kind: "image",
+            model: "FLUX",
+            title: "Fox",
+            promptText: "a red fox in fresh snow, morning light",
+            generate: true,
+          },
+          { ref: "b", kind: "agent", model: "Any LLM", title: "x", promptText: "very satisfying" },
+        ],
+      },
+    });
+    expect(r.status).toBe(200);
+    const [a, b] = r.json.results;
+    expect(a).toMatchObject({ ref: "a", verdict: "valid" });
+    expect(a.image.url).toMatch(/\.svg$/);
+    expect(b).toMatchObject({ ref: "b", verdict: "invalid" });
+    expect(b.image).toBeUndefined();
+    expect((await t.db.select({ id: s.prompts.id }).from(s.prompts)).length).toBe(before);
+  });
+
   it("needs IMPORT_TOKEN when one is set", async () => {
     const locked = await createTestApi({ env: { IMPORT_TOKEN: "x".repeat(32) } });
     const body = { items: [{ sourceUrl: "https://www.reddit.com/r/a/comments/b/" }] };
