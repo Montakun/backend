@@ -12,10 +12,18 @@ import {
   adminRoutes,
   keywordModerator,
   reportRoutes,
+  visionScanner,
   type ContentModerator,
+  type MediaScanner,
 } from "../modules/moderation";
 import { promptRoutes, skillRoutes } from "../modules/prompts";
-import { createSystemAi, promptTryRoutes, tryRunRoutes, type SystemAi } from "../modules/tryrun";
+import {
+  cloudflareVisionAsk,
+  createSystemAi,
+  promptTryRoutes,
+  tryRunRoutes,
+  type SystemAi,
+} from "../modules/tryrun";
 import { getVideoProvider, type VideoProvider } from "../modules/video";
 import {
   commentRoutes,
@@ -50,6 +58,30 @@ function sqlState(err: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * The vision NSFW scan of uploaded images (MEDIA_SCAN; auto = on with AI_PROVIDER=cloudflare).
+ * Files are read back from local storage or from the public R2 URL.
+ */
+export function mediaScanners(env: BackendEnv, storage: Storage): MediaScanner[] {
+  const on =
+    env.MEDIA_SCAN === "cloudflare" ||
+    (env.MEDIA_SCAN === "auto" && env.AI_PROVIDER === "cloudflare");
+  if (!on || !env.CF_ACCOUNT_ID || !env.CF_AI_TOKEN) return [];
+  const read = async (key: string) => {
+    if (storage.local && !/^https?:\/\//.test(key)) return storage.local.read(key);
+    const res = await fetch(storage.publicUrl(key), { signal: AbortSignal.timeout(20_000) });
+    return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+  };
+  return [
+    visionScanner({
+      ask: cloudflareVisionAsk(env.CF_ACCOUNT_ID, env.CF_AI_TOKEN, env.CF_VISION_MODEL),
+      read,
+      threshold: env.MEDIA_SCAN_THRESHOLD,
+      videoWithoutPoster: env.MEDIA_SCAN_VIDEO,
+    }),
+  ];
+}
+
 export interface ApiOptions {
   env?: BackendEnv;
   /** An open database (tests pass a fresh PGlite); otherwise opened from DATABASE_URL. */
@@ -74,12 +106,13 @@ export function createApi(options: ApiOptions = {}) {
   const deps = () =>
     (ready ??= (async () => {
       const database = await (options.database ?? openDatabase(env, now));
+      const storage = options.storage ?? createStorage(env);
       return {
         env,
         database,
         db: database.db,
         now,
-        storage: options.storage ?? createStorage(env),
+        storage,
         auth: createAuthenticator(env),
         rateLimiter:
           options.rateLimiter ??
@@ -87,7 +120,7 @@ export function createApi(options: ApiOptions = {}) {
             ? upstashRateLimiter(env.UPSTASH_REDIS_REST_URL, env.UPSTASH_REDIS_REST_TOKEN)
             : memoryRateLimiter()),
         turnstile: options.turnstile ?? turnstileVerifier(env.TURNSTILE_SECRET_KEY),
-        moderator: options.moderator ?? keywordModerator(),
+        moderator: options.moderator ?? keywordModerator(mediaScanners(env, storage)),
         ai: options.ai ?? createSystemAi(env),
         video: options.video ?? getVideoProvider(env.VIDEO_PROVIDER),
       };

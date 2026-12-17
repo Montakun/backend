@@ -124,7 +124,8 @@ Pipeline thu thập prompt ([crawl-tools](https://github.com/Montakun/crawl-tool
 - Mọi request ghi (không phải GET) bị giới hạn theo người dùng, hoặc IP khi ẩn danh: `RATE_LIMIT_PER_MINUTE` (mặc định 120/phút), lưu trong bộ nhớ, hoặc Upstash khi có `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`. Vượt thì 429 `RATE_LIMITED` kèm `Retry-After`. IP của người ẩn danh lấy từ socket; chỉ khi `TRUST_PROXY=1` (mặc định bật nếu có biến `VERCEL`) mới đọc hop đầu của `X-Forwarded-For` / `X-Real-IP`. Chỉ bật sau proxy ghi đè các header này.
 - Đăng tối đa 20 phiếu/ngày theo giờ Việt Nam (bản nháp không tính).
 - Có `TURNSTILE_SECRET_KEY` thì đăng phiếu, bình luận, báo cáo phải kèm `turnstileToken`.
-- Khi đăng, bộ lọc từ khoá (jailbreak, deepfake, NSFW) chuyển phiếu sang `pending_review`. Interface `ContentModerator` / `MediaScanner` trong `modules/moderation` để gắn model NSFW và perceptual hash sau.
+- Khi đăng, bộ lọc từ khoá (jailbreak, deepfake, NSFW) chuyển phiếu sang `pending_review`.
+- Ảnh đính kèm (và ảnh poster của video) được quét NSFW bằng model vision của Cloudflare Workers AI (`CF_VISION_MODEL`, mặc định Llama 4 Scout) lúc đăng, kể cả phiếu nhập từ pipeline. Ảnh bị gắn cờ (khoả thân, tình dục, trẻ vị thành niên, máu me, biểu tượng thù ghét) thì phiếu vào hàng chờ duyệt (`pending_review`), lý do ghi trong `moderation_flags`, ví dụ `nsfw_model:nudity:0.92`. Không đọc được file, model lỗi hoặc hết quota thì cũng vào hàng chờ (`media_scan:*`), không đăng khi chưa quét. Biến: `MEDIA_SCAN` (`auto` mặc định = bật khi `AI_PROVIDER=cloudflare`, `off`, `cloudflare`), `MEDIA_SCAN_THRESHOLD` (mặc định 0.6; trẻ vị thành niên luôn 0.3), `MEDIA_SCAN_VIDEO` (`review` mặc định: video không có poster vào hàng chờ; `allow`: cho qua). Perceptual hash (chống đăng lại) sẽ là một `MediaScanner` khác.
 
 ## Cấu trúc
 
