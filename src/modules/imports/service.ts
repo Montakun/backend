@@ -4,7 +4,13 @@ import { z } from "zod";
 import { rowsOf, schema as s, type Db } from "../../db";
 import { slugify } from "../../db/seed-data";
 import { ApiError, type AppDeps } from "../../http/types";
-import { detectPromptLang, LIMITS, promptKindSchema, promptLangSchema } from "../../shared/core";
+import {
+  detectPromptLang,
+  LIMITS,
+  mediaRequired,
+  promptKindSchema,
+  promptLangSchema,
+} from "../../shared/core";
 import { checkUploadFor, objectKey } from "../../storage";
 import { publishInTx, setMedia, setTags, type MediaRow } from "../prompts/service";
 import { SKILL_TYPES, skillTypeIn } from "../prompts/skills";
@@ -234,11 +240,22 @@ export const importItemSchema = z.object({
     )
     .max(10)
     .default([]),
-  media: z.array(mediaSchema).min(1).max(LIMITS.mediaPerPrompt),
+  /** Image and video prompts need at least one file; app / agent prompts may be text only. */
+  media: z.array(mediaSchema).max(LIMITS.mediaPerPrompt).default([]),
   /** published: goes live after the automatic check; pending_review: waits in the moderation queue. */
   status: z.enum(["published", "pending_review"]).default("published"),
 });
-export const importPromptsSchema = z.object({ items: z.array(importItemSchema).min(1).max(50) });
+export const importPromptsSchema = z.object({
+  items: z
+    .array(
+      importItemSchema.refine((i) => i.media.length > 0 || !mediaRequired(i.kind), {
+        message: "Image and video prompts need at least one file",
+        path: ["media"],
+      }),
+    )
+    .min(1)
+    .max(50),
+});
 export type ImportItem = z.infer<typeof importItemSchema>;
 
 export type ImportResult =
