@@ -7,6 +7,7 @@ import { openDatabase, type Database } from "../db";
 import { backendEnv, type BackendEnv } from "../env";
 import { accountRoutes, devRoutes, loadSessionUser } from "../modules/accounts";
 import { creditRoutes, cronRoutes } from "../modules/credit";
+import { importRoutes } from "../modules/imports";
 import {
   adminRoutes,
   keywordModerator,
@@ -157,6 +158,7 @@ export function createApi(options: ApiOptions = {}) {
     .route("/uploads", uploadRoutes)
     .route("/admin", adminRoutes)
     .route("/internal/cron", cronRoutes)
+    .route("/internal/import", importRoutes)
     .notFound((c) => apiError(c, 404, "NOT_FOUND", "No such endpoint"))
     .onError((err, c) => {
       if (err instanceof ApiError) {
