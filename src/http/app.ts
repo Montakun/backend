@@ -67,7 +67,7 @@ export function mediaScanners(env: BackendEnv, storage: Storage): MediaScanner[]
   const metaPath = join(dir, "moderation.meta.json");
   if (!existsSync(modelPath) || !existsSync(metaPath)) {
     if (env.MEDIA_SCAN === "onnx") throw new Error(`MEDIA_SCAN=onnx: no model in ${dir}`);
-    console.warn(`media scan off: no model in ${dir}`);
+    console.warn("media scan off: model files not found (MEDIA_SCAN_MODEL_DIR)");
     return [];
   }
   const meta = JSON.parse(readFileSync(metaPath, "utf8")) as NsfwModelMeta;
