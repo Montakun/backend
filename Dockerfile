@@ -3,7 +3,8 @@
 # Build:  docker build -t montaku-backend .
 # Run:    docker compose up --build   (Postgres 17 + this image, see compose.yaml)
 
-ARG NODE_IMAGE=node:24-alpine
+# Debian slim, not Alpine: onnxruntime-node (the NSFW image model) ships glibc binaries only.
+ARG NODE_IMAGE=node:24-bookworm-slim
 
 # ---------- base: Node + pnpm (version pinned by package.json "packageManager") ----------
 FROM ${NODE_IMAGE} AS base
@@ -28,6 +29,10 @@ RUN pnpm build
 FROM base AS prod-deps
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --prod --ignore-scripts
+# onnxruntime-node bundles every platform's binaries (~250 MB); keep only linux/x64.
+RUN rm -rf node_modules/.pnpm/onnxruntime-node@*/node_modules/onnxruntime-node/bin/napi-v*/darwin \
+           node_modules/.pnpm/onnxruntime-node@*/node_modules/onnxruntime-node/bin/napi-v*/win32 \
+           node_modules/.pnpm/onnxruntime-node@*/node_modules/onnxruntime-node/bin/napi-v*/linux/arm64
 
 # ---------- runtime ----------
 FROM ${NODE_IMAGE} AS runtime
@@ -45,6 +50,8 @@ COPY --chown=node:node package.json ./
 # bootstrap.sql + migrations: applied at start when DB_MIGRATE=1 (or `node dist/cli.js migrate`).
 COPY --chown=node:node supabase/bootstrap.sql ./supabase/bootstrap.sql
 COPY --chown=node:node supabase/migrations ./supabase/migrations
+# NSFW image classifier (CLIP ViT-B/16, ONNX int8), used at publish time (MEDIA_SCAN).
+COPY --chown=node:node models ./models
 RUN mkdir -p /data/uploads && chown -R node:node /data
 USER node
 EXPOSE 4000

@@ -1,16 +1,23 @@
 import { foldDiacritics } from "../../shared/core";
 
 /**
- * Automatic moderation at publish time (SRS feature 12, PR-MOD). Today: a keyword list for
- * jailbreaks, deepfakes of real people and NSFW. A flagged prompt goes to pending_review.
- * Later: plug an NSFW image model and a perceptual hash (repost check) in as MediaScanner.
+ * Automatic moderation at publish time (SRS feature 12, PR-MOD): a keyword list for
+ * jailbreaks, deepfakes of real people and NSFW, plus MediaScanners on the attached files
+ * (the vision NSFW check in ./vision.ts). A flagged prompt goes to pending_review.
+ * Later: a perceptual hash (repost check) as another MediaScanner.
  */
 export interface ModerationInput {
   title: string;
   promptText: string;
   negativePrompt?: string | null;
   tags: string[];
-  media: { key: string; mime: string }[];
+  media: ScannedMedia[];
+}
+/** An attached file; videos may carry a poster frame (an image key). */
+export interface ScannedMedia {
+  key: string;
+  mime: string;
+  posterKey?: string | null;
 }
 export interface ModerationResult {
   verdict: "clean" | "flagged";
@@ -22,7 +29,7 @@ export interface ContentModerator {
 }
 /** Hook for a real image/video scanner (NSFW score, perceptual hash). */
 export interface MediaScanner {
-  scan(media: { key: string; mime: string }): Promise<string[]>;
+  scan(media: ScannedMedia): Promise<string[]>;
 }
 
 const LISTS: Record<string, string[]> = {
@@ -70,8 +77,12 @@ export function keywordModerator(scanners: MediaScanner[] = []): ContentModerato
       const reasons = lists
         .filter(([, ws]) => ws.some((w) => text.includes(w)))
         .map(([c]) => `keyword:${c}`);
-      for (const scanner of scanners)
-        for (const m of input.media) reasons.push(...(await scanner.scan(m)));
+      // Files are scanned in parallel: each scan is a network call to the vision model.
+      const found = await Promise.all(
+        scanners.flatMap((scanner) => input.media.map((m) => scanner.scan(m))),
+      );
+      for (const r of found)
+        for (const reason of r) if (!reasons.includes(reason)) reasons.push(reason);
       return { verdict: reasons.length ? "flagged" : "clean", reasons };
     },
   };

@@ -1,3 +1,9 @@
 export { adminRoutes, reportRoutes } from "./routes";
-export { keywordModerator, type ContentModerator, type MediaScanner } from "./checker";
+export {
+  keywordModerator,
+  type ContentModerator,
+  type MediaScanner,
+  type ScannedMedia,
+} from "./checker";
+export { nsfwScanner, onnxClassifier, type NsfwModelMeta } from "./nsfw";
 export { logModerationAction } from "./log";

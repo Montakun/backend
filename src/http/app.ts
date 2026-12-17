@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
@@ -12,7 +14,11 @@ import {
   adminRoutes,
   keywordModerator,
   reportRoutes,
+  nsfwScanner,
+  onnxClassifier,
   type ContentModerator,
+  type MediaScanner,
+  type NsfwModelMeta,
 } from "../modules/moderation";
 import { promptRoutes, skillRoutes } from "../modules/prompts";
 import { createSystemAi, promptTryRoutes, tryRunRoutes, type SystemAi } from "../modules/tryrun";
@@ -50,6 +56,37 @@ function sqlState(err: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * The NSFW scan of uploaded images with Montaku's ONNX classifier (MEDIA_SCAN; auto = on when
+ * deployed and the model file is there). Files are read back from local storage or the public R2 URL.
+ */
+export function mediaScanners(env: BackendEnv, storage: Storage): MediaScanner[] {
+  if (env.MEDIA_SCAN === "off" || (env.MEDIA_SCAN === "auto" && !env.deployed)) return [];
+  const dir = resolve(env.MEDIA_SCAN_MODEL_DIR);
+  const modelPath = join(dir, "moderation.int8.onnx");
+  const metaPath = join(dir, "moderation.meta.json");
+  if (!existsSync(modelPath) || !existsSync(metaPath)) {
+    if (env.MEDIA_SCAN === "onnx") throw new Error(`MEDIA_SCAN=onnx: no model in ${dir}`);
+    console.warn("media scan off: model files not found (MEDIA_SCAN_MODEL_DIR)");
+    return [];
+  }
+  const meta = JSON.parse(readFileSync(metaPath, "utf8")) as NsfwModelMeta;
+  const read = async (key: string) => {
+    if (storage.local && !/^https?:\/\//.test(key)) return storage.local.read(key);
+    const res = await fetch(storage.publicUrl(key), { signal: AbortSignal.timeout(20_000) });
+    return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+  };
+  return [
+    nsfwScanner({
+      classify: onnxClassifier(modelPath, meta),
+      classes: meta.classes,
+      read,
+      threshold: env.MEDIA_SCAN_THRESHOLD ?? meta.sensitive_threshold,
+      videoWithoutPoster: env.MEDIA_SCAN_VIDEO,
+    }),
+  ];
+}
+
 export interface ApiOptions {
   env?: BackendEnv;
   /** An open database (tests pass a fresh PGlite); otherwise opened from DATABASE_URL. */
@@ -74,12 +111,13 @@ export function createApi(options: ApiOptions = {}) {
   const deps = () =>
     (ready ??= (async () => {
       const database = await (options.database ?? openDatabase(env, now));
+      const storage = options.storage ?? createStorage(env);
       return {
         env,
         database,
         db: database.db,
         now,
-        storage: options.storage ?? createStorage(env),
+        storage,
         auth: createAuthenticator(env),
         rateLimiter:
           options.rateLimiter ??
@@ -87,7 +125,7 @@ export function createApi(options: ApiOptions = {}) {
             ? upstashRateLimiter(env.UPSTASH_REDIS_REST_URL, env.UPSTASH_REDIS_REST_TOKEN)
             : memoryRateLimiter()),
         turnstile: options.turnstile ?? turnstileVerifier(env.TURNSTILE_SECRET_KEY),
-        moderator: options.moderator ?? keywordModerator(),
+        moderator: options.moderator ?? keywordModerator(mediaScanners(env, storage)),
         ai: options.ai ?? createSystemAi(env),
         video: options.video ?? getVideoProvider(env.VIDEO_PROVIDER),
       };

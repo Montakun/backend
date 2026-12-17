@@ -1,0 +1,23 @@
+{
+  "classes": ["safe", "suggestive", "explicit", "violence"],
+  "sensitive_classes": ["suggestive", "explicit", "violence"],
+  "sensitive_threshold": 0.5,
+  "input_name": "pixel_values",
+  "input_size": 224,
+  "resize": "short side to input_size (bicubic), center crop",
+  "mean": [0.48145466, 0.4578275, 0.40821073],
+  "std": [0.26862954, 0.26130258, 0.27577711],
+  "backbone": "vit_base_patch16_clip_224.openai",
+  "val_metrics": {
+    "acc": 0.9633762517882689,
+    "macro_f1": 0.9645227553563538,
+    "per_class_recall": {
+      "safe": 0.9455894476504534,
+      "suggestive": 0.9873646209386282,
+      "explicit": 0.9595687331536388,
+      "violence": 0.983739837398374
+    },
+    "sensitive_recall": 0.9798422436459246,
+    "safe_false_positive_rate": 0.05441055234954658
+  }
+}

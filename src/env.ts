@@ -61,6 +61,18 @@ const schema = z
     CF_AI_TOKEN: optionalString,
     CF_IMAGE_MODEL: z.string().default("@cf/black-forest-labs/flux-1-schnell"),
     CF_LLM_MODEL: z.string().default("@cf/google/gemma-4-26b-a4b-it"),
+    /**
+     * NSFW check of uploaded images at publish time with Montaku's own ONNX classifier
+     * (models/moderation.int8.onnx). auto (default): on when deployed. A flagged prompt waits
+     * in the review queue.
+     */
+    MEDIA_SCAN: z.enum(["auto", "off", "onnx"]).default("auto"),
+    /** Folder with moderation.int8.onnx + moderation.meta.json. */
+    MEDIA_SCAN_MODEL_DIR: z.string().default("models"),
+    /** Summed probability of the sensitive classes at which an image is flagged (default: model's own, 0.5). */
+    MEDIA_SCAN_THRESHOLD: z.coerce.number().min(0).max(1).optional(),
+    /** A video without a poster frame cannot be scanned: review (default) or allow. */
+    MEDIA_SCAN_VIDEO: z.enum(["review", "allow"]).default("review"),
     /** Try-it runs per 24 h for all users together (keeps us inside the free allowance). */
     TRY_RUN_DAILY_LIMIT: z.coerce.number().int().positive().default(150),
     CRON_SECRET: z

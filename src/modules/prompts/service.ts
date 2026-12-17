@@ -547,7 +547,7 @@ async function moderate(
     promptText: string;
     negativePrompt?: string | null;
     tags: string[];
-    media: { key: string; mime: string }[];
+    media: { key: string; mime: string; posterKey?: string | null }[];
   },
 ) {
   const result = await deps.moderator.check(input);
@@ -630,7 +630,11 @@ export async function publishInTx(deps: AppDeps, db: Db, id: string, now: Date) 
     .innerJoin(s.tags, eq(s.tags.id, s.promptTags.tagId))
     .where(eq(s.promptTags.promptId, id));
   const media = await db
-    .select({ key: s.promptMedia.storageKey, mime: s.promptMedia.mime })
+    .select({
+      key: s.promptMedia.storageKey,
+      mime: s.promptMedia.mime,
+      posterKey: s.promptMedia.posterKey,
+    })
     .from(s.promptMedia)
     .where(eq(s.promptMedia.promptId, id));
   const verdict = await moderate(deps, db, id, {
@@ -638,7 +642,7 @@ export async function publishInTx(deps: AppDeps, db: Db, id: string, now: Date) 
     promptText: p!.promptText,
     negativePrompt: p!.negativePrompt,
     tags: tags.map((t) => t.name),
-    media: media.map((m) => ({ key: m.key, mime: m.mime ?? "" })),
+    media: media.map((m) => ({ key: m.key, mime: m.mime ?? "", posterKey: m.posterKey })),
   });
   await db
     .update(s.prompts)

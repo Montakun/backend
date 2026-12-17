@@ -3,3 +3,4 @@ dist
 coverage
 supabase/migrations
 LICENSE
+models/*.onnx
