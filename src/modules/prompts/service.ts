@@ -178,6 +178,8 @@ export interface Detail extends Card {
   copyCount: number;
   remixCount: number;
   license: "cc-by-4.0" | "cc0" | "custom";
+  /** Imported prompts: the original post, so the page can credit its author. */
+  source?: { platform: string; url: string; author?: string; postedAt?: string };
   status: CardWithStatus["status"];
   /** Every file, with its storage key, type and size so an author can resend them on PATCH. */
   mediaAll: (Media & { key: string; mime?: string; size?: number })[];
@@ -291,6 +293,16 @@ export async function detail(
     copyCount: p.copyCount,
     remixCount: p.remixCount,
     license: p.license,
+    ...(p.sourceUrl
+      ? {
+          source: {
+            platform: p.sourcePlatform ?? "web",
+            url: p.sourceUrl,
+            ...(p.sourceAuthor ? { author: p.sourceAuthor } : {}),
+            ...(p.sourcePostedAt ? { postedAt: p.sourcePostedAt.toISOString() } : {}),
+          },
+        }
+      : {}),
     status: p.status,
     mediaAll: media.map((m) => ({
       ...toMedia(storage, m),
@@ -468,7 +480,7 @@ async function assertDailyLimit(deps: AppDeps, viewer: SessionUser) {
     );
 }
 
-async function setTags(db: Db, promptId: string, tags: string[]) {
+export async function setTags(db: Db, promptId: string, tags: string[]) {
   await db.delete(s.promptTags).where(eq(s.promptTags.promptId, promptId));
   const names = normTags(tags);
   if (!names.length) return;
@@ -492,7 +504,10 @@ async function setSkills(db: Db, promptId: string, ids: string[]) {
   await db.insert(s.promptSkills).values(unique.map((skillId) => ({ promptId, skillId })));
 }
 
-async function setMedia(db: Db, promptId: string, media: UploadedMedia[]) {
+/** Extra media facts only the import pipeline sends (it processed the files itself). */
+export type MediaRow = UploadedMedia & { posterKey?: string; phash?: string; blurhash?: string };
+
+export async function setMedia(db: Db, promptId: string, media: MediaRow[]) {
   await db.delete(s.promptMedia).where(eq(s.promptMedia.promptId, promptId));
   if (!media.length) return;
   await db.insert(s.promptMedia).values(
@@ -505,6 +520,9 @@ async function setMedia(db: Db, promptId: string, media: UploadedMedia[]) {
       width: m.width,
       height: m.height,
       durationSec: m.durationS ?? null,
+      posterKey: m.posterKey ?? null,
+      phash: m.phash ?? null,
+      blurhash: m.blurhash ?? null,
     })),
   );
 }
@@ -594,7 +612,7 @@ export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: Cr
 }
 
 /** Moves a draft to published or pending_review; counts toward the daily limit. */
-async function publishInTx(deps: AppDeps, db: Db, id: string, now: Date) {
+export async function publishInTx(deps: AppDeps, db: Db, id: string, now: Date) {
   const [p] = await db.select().from(s.prompts).where(eq(s.prompts.id, id));
   const tags = await db
     .select({ name: s.tags.name })

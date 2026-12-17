@@ -68,6 +68,17 @@ const schema = z
       .min(16)
       .optional()
       .or(z.literal("").transform(() => undefined)),
+    /** Bearer token of the data pipeline (POST /api/internal/import/*). Unset = import is off when deployed. */
+    IMPORT_TOKEN: z
+      .string()
+      .min(24)
+      .optional()
+      .or(z.literal("").transform(() => undefined)),
+    /** Handle of the account imported prompts are posted under (created on first import). */
+    IMPORT_AUTHOR_HANDLE: z
+      .string()
+      .regex(/^[a-z0-9_]{3,30}$/)
+      .default("montaku_curator"),
     TURNSTILE_SECRET_KEY: optionalString,
     UPSTASH_REDIS_REST_URL: optionalString,
     UPSTASH_REDIS_REST_TOKEN: optionalString,

@@ -101,6 +101,20 @@ Ba job chạy định kỳ, gọi bằng `POST` (hoặc `GET` cho Vercel Cron) v
 
 Không đặt `CRON_SECRET` thì cron chỉ chạy được khi `AUTH_MODE=dev` trên máy chưa deploy (local, test); bản demo chạy `NODE_ENV=production` vẫn phải có `CRON_SECRET`. Seed có sẵn việc cho cả ba job: thử `pnpm cron` rồi xem ví của `minhthu`.
 
+## Nhập dữ liệu từ pipeline
+
+Pipeline thu thập prompt ([crawl-tools](https://github.com/Montakun/crawl-tools)) đưa bài từ Reddit, TikTok, Facebook… vào qua `/api/internal/import/*` với `Authorization: Bearer $IMPORT_TOKEN` (không đặt thì chỉ chạy được ở dev local, giống cron).
+
+| Đường dẫn                           | Việc                                                                                                                      |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/internal/import/check`   | Bài nào đã có (trùng `source_url`, hoặc trùng nội dung prompt qua `content_hash`), để pipeline bỏ qua trước khi tải media |
+| `POST /api/internal/import/uploads` | URL PUT ký sẵn (R2) cho media, chủ sở hữu là tài khoản curator                                                            |
+| `POST /api/internal/import/prompts` | Tạo phiếu (tối đa 50/lần), qua kiểm duyệt tự động; `status: "pending_review"` để admin duyệt trước                        |
+
+- Mọi phiếu nhập đứng tên tài khoản `IMPORT_AUTHOR_HANDLE` (mặc định `montaku_curator`), license `custom`, và giữ nguồn gốc ở `source_platform`, `source_url`, `source_author`, `source_posted_at`. API chi tiết phiếu trả thêm `source` để trang hiển thị tác giả gốc.
+- Tài khoản curator được tạo ở lần nhập đầu: trên Supabase qua admin API (cần `SUPABASE_SERVICE_ROLE_KEY`), local thì chèn thẳng `auth.users`.
+- Trùng lặp không phải lỗi: kết quả từng bài là `created`, `duplicate` (lý do `url` hoặc `content`) hoặc `error`.
+
 ## Upload
 
 `POST /api/uploads` kiểm tra loại và dung lượng theo `LIMITS` (ảnh 20 MB, video 100 MB và 60 giây, avatar 2 MB, cover 5 MB, file skill 10 MB) trước khi ký URL. Có `R2_*` thì trả presigned PUT của R2; không có thì trả URL local ký HMAC. Khi nhận file local, backend kiểm tra chữ ký, kích thước (đọc tối đa đúng số byte đã ký, kể cả khi body gửi dạng chunked) và magic bytes, và mỗi key chỉ ghi được một lần; khi trả file thì dùng `Content-Type` đã lưu lúc ký, kèm `X-Content-Type-Options: nosniff`. Ở production mà không có R2, backend đòi `UPLOAD_SIGNING_SECRET` (hoặc `SESSION_SECRET`) dài ít nhất 32 ký tự. Body JSON của mọi request khác tối đa 1 MB.

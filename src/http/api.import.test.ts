@@ -1,0 +1,153 @@
+import { createHash } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { beforeAll, describe, expect, it } from "vitest";
+import { schema as s } from "../db";
+import { createTestApi, PNG, type TestApi } from "../test/api";
+
+/** Content import for the data pipeline (/api/internal/import). */
+let t: TestApi;
+beforeAll(async () => {
+  t = await createTestApi();
+}, 60_000);
+
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+
+async function uploadAsCurator(bytes: Uint8Array = PNG, mime = "image/png") {
+  const signed = await t.call("POST", "/internal/import/uploads", {
+    body: { files: [{ fileName: "a.png", mime, size: bytes.length }] },
+  });
+  expect(signed.status).toBe(200);
+  const f = signed.json.files[0];
+  const put = await t.app.request(f.uploadUrl, { method: "PUT", body: bytes, headers: f.headers });
+  expect(put.status).toBe(204);
+  return f.key as string;
+}
+
+const item = (key: string, extra: Record<string, unknown> = {}) => {
+  const promptText = "teal and pink diorama world --sref 3335957877 --s 200";
+  return {
+    source: {
+      platform: "reddit",
+      url: "https://www.reddit.com/r/midjourney/comments/1yctxyj/sref_teal_and_pink_diorama_world/",
+      author: "Outside-Objective828",
+      postedAt: "2026-12-04T09:25:00Z",
+    },
+    contentHash: sha(promptText),
+    kind: "image",
+    title: "Teal and pink diorama world",
+    promptText,
+    model: "Midjourney v8.2",
+    params: { sref: "3335957877", stylize: 200 },
+    tags: ["midjourney", "sref", "diorama"],
+    skills: [{ name: "Midjourney sref", type: "tool" }],
+    media: [
+      {
+        key,
+        kind: "image",
+        mime: "image/png",
+        size: PNG.length,
+        width: 1024,
+        height: 1024,
+        phash: "c3d1e0f0a1b2c3d4",
+      },
+    ],
+    ...extra,
+  };
+};
+
+describe("content import", () => {
+  it("creates the curator account and publishes with the source credited", async () => {
+    const key = await uploadAsCurator();
+    const res = await t.call("POST", "/internal/import/prompts", { body: { items: [item(key)] } });
+    expect(res.status).toBe(200);
+    expect(res.json.created).toBe(1);
+    const r = res.json.results[0];
+    expect(r).toMatchObject({ result: "created", status: "published" });
+
+    const d = await t.get(`/prompts/${r.slug}`);
+    expect(d.status).toBe(200);
+    expect(d.json.author.handle).toBe("montaku_curator");
+    expect(d.json.license).toBe("custom");
+    expect(d.json.source).toEqual({
+      platform: "reddit",
+      url: item(key).source.url,
+      author: "Outside-Objective828",
+      postedAt: "2026-12-04T09:25:00.000Z",
+    });
+    expect(d.json.tags).toEqual(expect.arrayContaining(["midjourney", "sref"]));
+    expect(d.json.skills.map((k: { name: string }) => k.name)).toEqual(["Midjourney sref"]);
+    const [m] = await t.db.select().from(s.promptMedia).where(eq(s.promptMedia.promptId, r.id));
+    expect(m!.phash).toBe("c3d1e0f0a1b2c3d4");
+  });
+
+  it("skips a post already imported, and the same prompt reposted elsewhere", async () => {
+    const key = await uploadAsCurator();
+    const again = await t.call("POST", "/internal/import/prompts", {
+      body: { items: [item(key)] },
+    });
+    expect(again.json.results[0]).toMatchObject({ result: "duplicate", reason: "url" });
+
+    const repost = item(key, {
+      source: { platform: "tiktok", url: "https://www.tiktok.com/@x/video/1" },
+    });
+    const res = await t.call("POST", "/internal/import/prompts", { body: { items: [repost] } });
+    expect(res.json.results[0]).toMatchObject({ result: "duplicate", reason: "content" });
+
+    const check = await t.call("POST", "/internal/import/check", {
+      body: {
+        items: [
+          { sourceUrl: item(key).source.url },
+          { sourceUrl: "https://www.reddit.com/r/x/comments/new/", contentHash: sha("fresh") },
+        ],
+      },
+    });
+    expect(check.json.known).toEqual([{ sourceUrl: item(key).source.url, reason: "url" }]);
+  });
+
+  it("refuses files the curator did not upload", async () => {
+    const signed = await t.call("POST", "/uploads", {
+      as: "quanghuy",
+      body: { fileName: "a.png", mime: "image/png", size: PNG.length, purpose: "prompt-media" },
+    });
+    const res = await t.call("POST", "/internal/import/prompts", {
+      body: {
+        items: [
+          item(signed.json.key, {
+            contentHash: sha("other"),
+            source: { platform: "reddit", url: "https://www.reddit.com/r/a/comments/b/" },
+          }),
+        ],
+      },
+    });
+    expect(res.json.results[0]).toMatchObject({ result: "error" });
+  });
+
+  it("can leave an item in the moderation queue", async () => {
+    const key = await uploadAsCurator();
+    const res = await t.call("POST", "/internal/import/prompts", {
+      body: {
+        items: [
+          item(key, {
+            status: "pending_review",
+            contentHash: sha("queued"),
+            source: { platform: "facebook", url: "https://www.facebook.com/reel/123" },
+          }),
+        ],
+      },
+    });
+    expect(res.json.results[0]).toMatchObject({ result: "created", status: "pending_review" });
+    const d = await t.get(`/prompts/${res.json.results[0].slug}`);
+    expect(d.status).toBe(404);
+  });
+
+  it("needs IMPORT_TOKEN when one is set", async () => {
+    const locked = await createTestApi({ env: { IMPORT_TOKEN: "x".repeat(32) } });
+    const body = { items: [{ sourceUrl: "https://www.reddit.com/r/a/comments/b/" }] };
+    expect((await locked.call("POST", "/internal/import/check", { body })).status).toBe(401);
+    const ok = await locked.call("POST", "/internal/import/check", {
+      body,
+      headers: { authorization: `Bearer ${"x".repeat(32)}` },
+    });
+    expect(ok.status).toBe(200);
+  }, 60_000);
+});

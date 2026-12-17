@@ -76,6 +76,16 @@ export const prompts = pgTable(
     /** First time the author asked to publish; counts toward the 20 posts per day limit. */
     submittedAt: timestamp("submitted_at", { withTimezone: true }),
     remixCount: integer("remix_count").notNull().default(0),
+    /**
+     * Where an imported prompt came from (data pipeline, Montakun/crawl-tools). Null for prompts
+     * posted on Montaku. source_url is unique so a post is never imported twice.
+     */
+    sourcePlatform: text("source_platform"),
+    sourceUrl: text("source_url"),
+    sourceAuthor: text("source_author"),
+    sourcePostedAt: timestamp("source_posted_at", { withTimezone: true }),
+    /** sha256 of the normalized prompt text: the same prompt reposted elsewhere is skipped. */
+    contentHash: text("content_hash"),
     searchTsv: tsvector("search_tsv"),
     publishedAt: timestamp("published_at", { withTimezone: true }),
     deletedAt: deletedAt(),
@@ -86,6 +96,10 @@ export const prompts = pgTable(
     index("prompts_author_idx").on(t.authorId, t.createdAt),
     index("prompts_search_idx").using("gin", t.searchTsv),
     index("prompts_submitted_idx").on(t.authorId, t.submittedAt),
+    uniqueIndex("prompts_source_url_key")
+      .on(t.sourceUrl)
+      .where(sql`${t.sourceUrl} is not null`),
+    index("prompts_content_hash_idx").on(t.contentHash),
   ],
 );
 
