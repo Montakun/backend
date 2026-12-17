@@ -91,6 +91,11 @@ const schema = z
       .string()
       .regex(/^[a-z0-9_]{3,30}$/)
       .default("montaku_curator"),
+    /** Check every prompt users publish with the system LLM; "invalid" goes to the review queue. */
+    PUBLISH_VERIFY: z
+      .enum(["0", "1"])
+      .default("1")
+      .transform((v) => v === "1"),
     /** Run the system LLM check on every imported prompt; "invalid" goes to the review queue. */
     IMPORT_VERIFY: z
       .enum(["0", "1"])

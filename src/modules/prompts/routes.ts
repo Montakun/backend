@@ -26,6 +26,7 @@ import {
   updatePrompt,
   updatePromptSchema,
 } from "./service";
+import { reviewAfterPublish } from "../tryrun/service";
 import {
   createSkill,
   listSkills,
@@ -66,13 +67,24 @@ export const promptRoutes = new Hono<AppEnv>()
     const user = requireUser(c);
     const input = await body(c, createPromptSchema);
     await requireTurnstile(c, input.turnstileToken);
-    return c.json(await createPrompt(c.get("deps"), user, input), 201);
+    const deps = c.get("deps");
+    const created = await createPrompt(deps, user, input);
+    const review = await reviewAfterPublish(deps, user, created.id);
+    return c.json(
+      review ? { ...created, status: review.status, verification: review.verification } : created,
+      201,
+    );
   })
   .patch("/:id", async (c) => {
     const user = requireUser(c);
     const input = await body(c, updatePromptSchema);
     noStore(c);
-    return c.json(await updatePrompt(c.get("deps"), user, uuidParam(c), input));
+    const deps = c.get("deps");
+    const id = uuidParam(c);
+    await updatePrompt(deps, user, id, input);
+    // Going live or editing a live prompt: the LLM reads it again (a cached verdict is reused).
+    await reviewAfterPublish(deps, user, id);
+    return c.json((await detail(deps, user, { id }))!);
   })
   .delete("/:id", async (c) => {
     const user = requireUser(c);

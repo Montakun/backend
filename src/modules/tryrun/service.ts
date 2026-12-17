@@ -189,9 +189,25 @@ export async function getVerification(deps: AppDeps, user: SessionUser, promptId
 export async function verifyPrompt(deps: AppDeps, user: SessionUser, promptId: string) {
   const p = await loadPrompt(deps, user, promptId);
   if (!canManage(p, user)) throw new ApiError(403, "FORBIDDEN", "Only the author can verify");
+  return checkPrompt(deps, p, user.id);
+}
+
+/**
+ * Right after a prompt goes live (POST /prompts, PATCH /prompts/:id): the system LLM checks that
+ * it is a real, reusable prompt. "invalid" takes it off the feed into the review queue, and the
+ * author sees the reasons on the page. Off with PUBLISH_VERIFY=0; a checker failure changes nothing.
+ */
+export async function reviewAfterPublish(deps: AppDeps, user: SessionUser, promptId: string) {
+  if (!deps.env.PUBLISH_VERIFY) return null;
+  const [p] = await deps.db.select().from(s.prompts).where(eq(s.prompts.id, promptId)).limit(1);
+  if (!p || p.status !== "published" || p.authorId !== user.id) return null;
+  return checkPrompt(deps, p, user.id);
+}
+
+async function checkPrompt(deps: AppDeps, p: Prompt, requestedBy: string) {
   const last = await latestVerification(deps, p.id);
   if (last && last.verdict !== "error" && last.promptUpdatedAt.getTime() === p.updatedAt.getTime())
-    return { verification: publicVerification(last), cached: true };
+    return { verification: publicVerification(last), cached: true, status: p.status };
 
   const tags = await deps.db
     .select({ name: s.tags.name })
@@ -228,7 +244,7 @@ export async function verifyPrompt(deps: AppDeps, user: SessionUser, promptId: s
     .insert(s.promptVerifications)
     .values({
       promptId: p.id,
-      requestedBy: user.id,
+      requestedBy,
       verdict: result.verdict,
       reasons: result.reasons,
       summary: result.summary,
@@ -238,13 +254,22 @@ export async function verifyPrompt(deps: AppDeps, user: SessionUser, promptId: s
       createdAt: deps.now(),
     })
     .returning();
+  // Not a real prompt: off the feed until the author fixes it or an admin approves it.
+  let status = p.status;
+  if (result.verdict === "invalid" && p.status === "published" && deps.env.PUBLISH_VERIFY) {
+    await deps.db
+      .update(s.prompts)
+      .set({ status: "pending_review", publishedAt: null })
+      .where(eq(s.prompts.id, p.id));
+    status = "pending_review";
+  }
   const reward = await rewardVerifiedShare(deps, {
     promptId: p.id,
     verdict: result.verdict,
     reason: result.summary || result.reasons[0],
     model: deps.ai.verifier.model,
   });
-  return { verification: publicVerification(v!), cached: false, reward };
+  return { verification: publicVerification(v!), cached: false, reward, status };
 }
 
 /** Runs of the viewer for one prompt, newest first (video results only; images are not kept). */

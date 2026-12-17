@@ -214,6 +214,39 @@ describe("posting", () => {
     t.advance(1000);
   });
 
+  it("sends a post the system LLM calls not a real prompt to review, and back once fixed", async () => {
+    t.advance(1000);
+    const r = await t.call("POST", "/prompts", {
+      as: "lananh",
+      body: ticket([], {
+        kind: "agent",
+        model: "Claude",
+        title: "Nice results",
+        promptText: "very satisfying results",
+        params: {},
+      }),
+    });
+    expect(r.status).toBe(201);
+    expect(r.json).toMatchObject({
+      status: "pending_review",
+      verification: { verdict: "invalid" },
+    });
+    expect(r.json.verification.reasons.length).toBeGreaterThan(0);
+    const feed = await t.get("/prompts?limit=5");
+    expect(feed.json.items.map((c: { id: string }) => c.id)).not.toContain(r.json.id);
+
+    t.advance(1000);
+    const fixed = await t.call("PATCH", `/prompts/${r.json.id}`, {
+      as: "lananh",
+      body: {
+        promptText: "You are a careful editor. Rewrite my text in plain words and keep every fact.",
+      },
+    });
+    expect(fixed.status).toBe(200);
+    expect(fixed.json.status).toBe("published");
+    t.advance(1000);
+  });
+
   it("publishes a clean ticket and shows it at the top of the feed", async () => {
     const media = [await upload("quanghuy")];
     const r = await t.call("POST", "/prompts", { as: "quanghuy", body: ticket(media) });
