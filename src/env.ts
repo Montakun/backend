@@ -91,6 +91,11 @@ const schema = z
       .string()
       .regex(/^[a-z0-9_]{3,30}$/)
       .default("montaku_curator"),
+    /**
+     * Run the system LLM check when a user publishes (or edits a live) prompt; "invalid" goes to
+     * the review queue with the reasons. auto (default): on when AI_PROVIDER=cloudflare.
+     */
+    PUBLISH_VERIFY: z.enum(["auto", "0", "1"]).default("auto"),
     /** Run the system LLM check on every imported prompt; "invalid" goes to the review queue. */
     IMPORT_VERIFY: z
       .enum(["0", "1"])
@@ -121,6 +126,9 @@ const schema = z
       ...env,
       deployed,
       onFly: !!env.FLY_APP_NAME,
+      publishVerify:
+        env.PUBLISH_VERIFY === "1" ||
+        (env.PUBLISH_VERIFY === "auto" && env.AI_PROVIDER === "cloudflare"),
       trustProxy: env.TRUST_PROXY
         ? env.TRUST_PROXY === "1" || env.TRUST_PROXY === "true"
         : !!env.VERCEL || !!env.FLY_APP_NAME,
