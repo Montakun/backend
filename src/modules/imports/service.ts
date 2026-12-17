@@ -13,6 +13,7 @@ import {
 } from "../../shared/core";
 import { checkUploadFor, objectKey } from "../../storage";
 import { publishInTx, setMedia, setTags, type MediaRow } from "../prompts/service";
+import type { VerifyResult } from "../tryrun/ai";
 import { SKILL_TYPES, skillTypeIn } from "../prompts/skills";
 
 /**
@@ -259,7 +260,14 @@ export const importPromptsSchema = z.object({
 export type ImportItem = z.infer<typeof importItemSchema>;
 
 export type ImportResult =
-  | { sourceUrl: string; result: "created"; id: string; slug: string; status: string }
+  | {
+      sourceUrl: string;
+      result: "created";
+      id: string;
+      slug: string;
+      status: string;
+      check?: { verdict: VerifyResult["verdict"] | "error"; reasons: string[] };
+    }
   | { sourceUrl: string; result: "duplicate"; reason: "url" | "content" }
   | { sourceUrl: string; result: "error"; message: string };
 
@@ -317,8 +325,12 @@ async function importOne(deps: AppDeps, authorId: string, item: ImportItem): Pro
       throw new ApiError(400, "BAD_REQUEST", `Unknown poster ${m.posterKey}`);
   }
 
+  // The system LLM reads the prompt first (outside the transaction: it can take seconds).
+  // "invalid" (not a real prompt, wrong kind, not allowed) waits in the review queue.
+  const check = deps.env.IMPORT_VERIFY ? await verifyItem(deps, item) : null;
+
   const now = deps.now();
-  return deps.db.transaction(async (tx) => {
+  const created = await deps.db.transaction(async (tx) => {
     const db = tx as unknown as Db;
     const [next] = await rowsOf<{ serial: string | number }>(
       db,
@@ -359,7 +371,8 @@ async function importOne(deps: AppDeps, authorId: string, item: ImportItem): Pro
     await linkSkills(deps, db, id, authorId, item.skills);
     await setMedia(db, id, item.media satisfies MediaRow[]);
     let status: string = await publishInTx(deps, db, id, now);
-    if (item.status === "pending_review" && status === "published") {
+    const hold = item.status === "pending_review" || check?.verdict === "invalid";
+    if (hold && status === "published") {
       await db
         .update(s.prompts)
         .set({ status: "pending_review", publishedAt: null })
@@ -368,6 +381,127 @@ async function importOne(deps: AppDeps, authorId: string, item: ImportItem): Pro
     }
     return { sourceUrl, result: "created" as const, id, slug, status };
   });
+  if (created.result !== "created" || !check) return created;
+  const [p] = await deps.db
+    .select({ updatedAt: s.prompts.updatedAt })
+    .from(s.prompts)
+    .where(eq(s.prompts.id, created.id));
+  await deps.db.insert(s.promptVerifications).values({
+    promptId: created.id,
+    requestedBy: authorId,
+    verdict: check.verdict,
+    reasons: check.reasons,
+    summary: check.summary,
+    model: deps.ai.verifier.model,
+    promptUpdatedAt: p!.updatedAt,
+    latencyMs: check.latencyMs,
+    createdAt: deps.now(),
+  });
+  return { ...created, check: { verdict: check.verdict, reasons: check.reasons } };
+}
+
+type Check = {
+  verdict: VerifyResult["verdict"] | "error";
+  reasons: string[];
+  summary: string;
+  latencyMs: number;
+};
+
+/** The system LLM's verdict on one prompt; a checker failure is "error" and changes nothing. */
+async function verifyItem(
+  deps: AppDeps,
+  item: Pick<
+    ImportItem,
+    "kind" | "lang" | "title" | "promptText" | "negativePrompt" | "model" | "tags"
+  >,
+): Promise<Check> {
+  const started = Date.now();
+  try {
+    const r = await deps.ai.verifier.verify({
+      kind: item.kind,
+      lang: item.lang ?? detectPromptLang(item.promptText || item.title),
+      title: item.title,
+      promptText: item.promptText,
+      negativePrompt: item.negativePrompt ?? null,
+      model: item.model,
+      tags: item.tags,
+    });
+    return { ...r, latencyMs: Date.now() - started };
+  } catch (err) {
+    console.error("import verify failed", err instanceof Error ? err.message : err);
+    return { verdict: "error", reasons: [], summary: "", latencyMs: Date.now() - started };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// POST /check-prompts: try prompts with the system models before importing them
+// ---------------------------------------------------------------------------
+export const checkPromptsSchema = z.object({
+  items: z
+    .array(
+      importItemSchema
+        .pick({
+          kind: true,
+          lang: true,
+          title: true,
+          promptText: true,
+          negativePrompt: true,
+          model: true,
+          tags: true,
+          seed: true,
+        })
+        .extend({
+          ref: z.string().trim().min(1).max(500),
+          /** Also render it with the system image model (image prompts only). */
+          generate: z.boolean().default(false),
+        }),
+    )
+    .min(1)
+    .max(25),
+});
+
+/**
+ * For the pipeline's spot checks: the LLM verdict for each prompt, and for image prompts with
+ * `generate`, a picture from the system image model (the one "Try it" uses), stored with
+ * the curator's files so the result can be opened by URL. Nothing is written to prompts.
+ */
+export async function checkPrompts(deps: AppDeps, input: z.infer<typeof checkPromptsSchema>) {
+  const curator = await importAuthor(deps);
+  const results = [];
+  for (const item of input.items) {
+    const check = await verifyItem(deps, item);
+    const out: Record<string, unknown> = {
+      ref: item.ref,
+      verdict: check.verdict,
+      reasons: check.reasons,
+      summary: check.summary,
+    };
+    if (item.generate && item.kind === "image") {
+      try {
+        const img = await deps.ai.image.generate({
+          prompt: item.promptText,
+          negativePrompt: item.negativePrompt,
+          seed: item.seed,
+        });
+        const bytes = Buffer.from(img.base64, "base64");
+        const ext = img.mime === "image/svg+xml" ? "svg" : "jpg";
+        const key = objectKey(curator.id, randomUUID(), `check.${ext}`, img.mime);
+        await putObject(deps, key, img.mime, bytes);
+        out.image = { model: deps.ai.image.model, url: deps.storage.publicUrl(key) };
+      } catch (err) {
+        out.imageError = err instanceof Error ? err.message.slice(0, 200) : "failed";
+      }
+    }
+    results.push(out);
+  }
+  return { results };
+}
+
+async function putObject(deps: AppDeps, key: string, mime: string, bytes: Uint8Array) {
+  if (deps.storage.local) return deps.storage.local.write(key, bytes);
+  const put = await deps.storage.presignPut(key, mime, bytes.byteLength);
+  const res = await fetch(put.uploadUrl, { method: "PUT", headers: put.headers, body: bytes });
+  if (!res.ok) throw new Error(`storage refused the file (${res.status})`);
 }
 
 /** Skills by URL, then by name (case-insensitive); unknown ones are created by the curator. */

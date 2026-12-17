@@ -105,11 +105,14 @@ Không đặt `CRON_SECRET` thì cron chỉ chạy được khi `AUTH_MODE=dev` 
 
 Pipeline thu thập prompt ([crawl-tools](https://github.com/Montakun/crawl-tools)) đưa bài từ Reddit, TikTok, Facebook… vào qua `/api/internal/import/*` với `Authorization: Bearer $IMPORT_TOKEN` (không đặt thì chỉ chạy được ở dev local, giống cron).
 
-| Đường dẫn                           | Việc                                                                                                                      |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `POST /api/internal/import/check`   | Bài nào đã có (trùng `source_url`, hoặc trùng nội dung prompt qua `content_hash`), để pipeline bỏ qua trước khi tải media |
-| `POST /api/internal/import/uploads` | URL PUT ký sẵn (R2) cho media, chủ sở hữu là tài khoản curator                                                            |
-| `POST /api/internal/import/prompts` | Tạo phiếu (tối đa 50/lần), qua kiểm duyệt tự động; `status: "pending_review"` để admin duyệt trước                        |
+Mỗi phiếu nhập vào được LLM hệ thống (model verify) đọc trước khi đăng: kết quả `invalid` (không phải prompt thật, sai loại, nội dung không được phép) thì vào hàng chờ duyệt, lý do lưu ở `prompt_verifications`. Lỗi của bộ kiểm tra không chặn việc nhập. Tắt bằng `IMPORT_VERIFY=0`.
+
+| Đường dẫn                                 | Việc                                                                                                                                        |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/internal/import/check`         | Bài nào đã có (trùng `source_url`, hoặc trùng nội dung prompt qua `content_hash`), để pipeline bỏ qua trước khi tải media                   |
+| `POST /api/internal/import/uploads`       | URL PUT ký sẵn (R2) cho media, chủ sở hữu là tài khoản curator                                                                              |
+| `POST /api/internal/import/prompts`       | Tạo phiếu (tối đa 50/lần), qua kiểm duyệt tự động; `status: "pending_review"` để admin duyệt trước                                          |
+| `POST /api/internal/import/check-prompts` | Kiểm tra thử (tối đa 25/lần): LLM hệ thống chấm hợp lệ/không, prompt ảnh có `generate` thì tạo 1 ảnh bằng model "Chạy thử"; không lưu phiếu |
 
 - Mọi phiếu nhập đứng tên tài khoản `IMPORT_AUTHOR_HANDLE` (mặc định `montaku_curator`), license `custom`, và giữ nguồn gốc ở `source_platform`, `source_url`, `source_author`, `source_posted_at`. API chi tiết phiếu trả thêm `source` để trang hiển thị tác giả gốc.
 - Tài khoản curator được tạo ở lần nhập đầu: trên Supabase qua admin API (cần `SUPABASE_SERVICE_ROLE_KEY`), local thì chèn thẳng `auth.users`.

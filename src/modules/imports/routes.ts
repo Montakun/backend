@@ -3,6 +3,8 @@ import { Hono } from "hono";
 import { body, noStore } from "../../http/helpers";
 import { ApiError, type AppEnv, type Ctx } from "../../http/types";
 import {
+  checkPrompts,
+  checkPromptsSchema,
   checkSchema,
   importPrompts,
   importPromptsSchema,
@@ -41,6 +43,10 @@ export const importRoutes = new Hono<AppEnv>()
   /** POST /uploads: presigned PUTs owned by the curator account. */
   .post("/uploads", async (c) =>
     c.json(await signImportUploads(c.get("deps"), await body(c, uploadsSchema))),
+  )
+  /** POST /check-prompts: system LLM verdict (and an image for image prompts), nothing saved. */
+  .post("/check-prompts", async (c) =>
+    c.json(await checkPrompts(c.get("deps"), await body(c, checkPromptsSchema))),
   )
   /** POST /prompts: create and publish; duplicates are reported, not errors. */
   .post("/prompts", async (c) =>
