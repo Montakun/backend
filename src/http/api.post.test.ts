@@ -181,6 +181,8 @@ describe("posting", () => {
   });
 
   it("publishes an agent prompt without media; the card shows the start of the prompt", async () => {
+    // The test clock is fixed: step it so this post, and the next test's, sort first in the feed.
+    t.advance(1000);
     const image = await t.call("POST", "/prompts", {
       as: "lananh",
       body: ticket([], { title: "No picture", promptText: "a red fox" }),
@@ -209,6 +211,7 @@ describe("posting", () => {
       (c: { media: { src: string } }) => c.media.src,
     );
     expect(withMedia.excerpt).toBeUndefined();
+    t.advance(1000);
   });
 
   it("publishes a clean ticket and shows it at the top of the feed", async () => {
