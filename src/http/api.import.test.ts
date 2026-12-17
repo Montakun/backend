@@ -140,6 +140,30 @@ describe("content import", () => {
     expect(d.status).toBe(404);
   });
 
+  it("imports text-only agent prompts, but not image prompts without a file", async () => {
+    const text = "You are a careful editor. Keep every fact.";
+    const agent = {
+      ...item("unused", {
+        kind: "agent",
+        model: "Any LLM",
+        promptText: text,
+        contentHash: sha(text),
+        source: {
+          platform: "reddit",
+          url: "https://www.reddit.com/r/PromptEngineering/comments/t1/",
+        },
+      }),
+      media: [],
+      params: {},
+    };
+    const ok = await t.call("POST", "/internal/import/prompts", { body: { items: [agent] } });
+    expect(ok.json.results[0]).toMatchObject({ result: "created", status: "published" });
+
+    const image = { ...agent, kind: "image", contentHash: sha("img") };
+    const bad = await t.call("POST", "/internal/import/prompts", { body: { items: [image] } });
+    expect(bad.status).toBe(400);
+  });
+
   it("needs IMPORT_TOKEN when one is set", async () => {
     const locked = await createTestApi({ env: { IMPORT_TOKEN: "x".repeat(32) } });
     const body = { items: [{ sourceUrl: "https://www.reddit.com/r/a/comments/b/" }] };
