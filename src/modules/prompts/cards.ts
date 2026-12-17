@@ -36,7 +36,10 @@ export interface Card {
   savedByViewer: boolean;
   commentCount: number;
   wide: boolean;
+  /** First result. A text-only prompt (app / agent) has none: then src is "" and excerpt is set. */
   media: Media;
+  /** Start of the prompt, only on cards without media, so the card can show text instead. */
+  excerpt?: string;
   /**
    * Every result in order (cover first, at most GALLERY_MAX) when the prompt has more than one;
    * absent otherwise. The feed shows them as a carousel on hover.
@@ -46,6 +49,8 @@ export interface Card {
 }
 export const GALLERY_MAX = 6;
 export type CardWithStatus = Card & { status: PromptStatus };
+
+export const EXCERPT_CHARS = 320;
 
 /** Columns every card query selects; `cursorTs` keeps microseconds for keyset paging. */
 export const cardColumns = {
@@ -67,6 +72,7 @@ export const cardColumns = {
   authorHandle: s.profiles.handle,
   authorName: s.profiles.displayName,
   authorAvatar: s.profiles.avatarUrl,
+  excerpt: sql<string>`left(${s.prompts.promptText}, ${EXCERPT_CHARS})`,
 };
 export type CardRow = {
   id: string;
@@ -87,6 +93,7 @@ export type CardRow = {
   authorHandle: string;
   authorName: string;
   authorAvatar: string | null;
+  excerpt: string;
 };
 
 /** Published and not deleted: what anonymous visitors may see. */
@@ -196,6 +203,7 @@ export async function buildCards(
       commentCount: r.commentCount,
       wide,
       media: toMedia(storage, byPrompt.get(r.id)?.[0]),
+      ...(byPrompt.get(r.id)?.length ? {} : { excerpt: r.excerpt }),
       ...((byPrompt.get(r.id)?.length ?? 0) > 1
         ? {
             gallery: byPrompt

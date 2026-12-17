@@ -7,11 +7,13 @@ import {
   detectPromptLang,
   foldDiacritics,
   LIMITS,
+  mediaRequired,
   PROMPT_LICENSES,
   promptKindSchema,
   promptLangSchema,
   vnDayStart,
   vnWeekStart,
+  type PromptKind,
   type PromptLang,
 } from "../../shared/core";
 import { loadSettings } from "../settings";
@@ -447,12 +449,20 @@ async function checkMedia(
   }
 }
 
-/** Publishing needs the full ticket (gap decision 1): prompt, model and 1..10 files. */
-function assertPublishable(p: { promptText: string; model: string; mediaCount: number }) {
+/**
+ * Publishing needs the full ticket (gap decision 1): prompt, model and 1..10 files. App and agent
+ * prompts may have no file (decision 2026-12-17: text-only LLM prompts).
+ */
+function assertPublishable(p: {
+  kind: PromptKind;
+  promptText: string;
+  model: string;
+  mediaCount: number;
+}) {
   const missing: string[] = [];
   if (!p.promptText.trim()) missing.push("promptText");
   if (!p.model.trim()) missing.push("model");
-  if (p.mediaCount < 1) missing.push("media");
+  if (p.mediaCount < 1 && mediaRequired(p.kind)) missing.push("media");
   if (missing.length)
     throw new ApiError(400, "BAD_REQUEST", "Fill in every field before publishing", { missing });
 }
@@ -558,7 +568,7 @@ export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: Cr
   const promptText = input.promptText ?? "";
   const model = input.model ?? "";
   if (input.publish) {
-    assertPublishable({ promptText, model, mediaCount: media.length });
+    assertPublishable({ kind: input.kind, promptText, model, mediaCount: media.length });
     await assertDailyLimit(deps, viewer);
   }
   await checkMedia(deps, viewer, media);
@@ -682,7 +692,8 @@ export async function updatePrompt(
   const promptText = input.promptText ?? p.promptText;
   const model = input.model ?? p.model;
   const live = p.status === "published" || p.status === "pending_review";
-  if (goingToPublish || live) assertPublishable({ promptText, model, mediaCount });
+  if (goingToPublish || live)
+    assertPublishable({ kind: input.kind ?? p.kind, promptText, model, mediaCount });
   if (goingToPublish && !p.submittedAt) await assertDailyLimit(deps, viewer);
   const contentChanged =
     input.title !== undefined ||

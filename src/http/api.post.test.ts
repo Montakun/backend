@@ -167,7 +167,7 @@ describe("posting", () => {
   it("saves a draft with only a title and kind, without media or the daily count", async () => {
     const r = await t.call("POST", "/prompts", {
       as: "lananh",
-      body: { kind: "agent", title: "Half an idea" },
+      body: { kind: "image", title: "Half an idea" },
     });
     expect(r.status).toBe(201);
     expect(r.json).toMatchObject({ status: "draft", serial: 485, slug: "half-an-idea-485" });
@@ -178,6 +178,40 @@ describe("posting", () => {
     });
     expect(pub.status).toBe(400);
     expect(pub.json.error.details.missing).toEqual(["promptText", "model", "media"]);
+  });
+
+  it("publishes an agent prompt without media; the card shows the start of the prompt", async () => {
+    // The test clock is fixed: step it so this post, and the next test's, sort first in the feed.
+    t.advance(1000);
+    const image = await t.call("POST", "/prompts", {
+      as: "lananh",
+      body: ticket([], { title: "No picture", promptText: "a red fox" }),
+    });
+    expect(image.status).toBe(400);
+    expect(image.json.error.details.missing).toEqual(["media"]);
+
+    const r = await t.call("POST", "/prompts", {
+      as: "lananh",
+      body: ticket([], {
+        kind: "agent",
+        model: "Claude",
+        title: "Careful editor",
+        promptText: "You are a careful editor. Rewrite my text in plain words and keep every fact.",
+        params: {},
+      }),
+    });
+    expect(r.status).toBe(201);
+    expect(r.json.status).toBe("published");
+    const card = (await t.get("/prompts?limit=1")).json.items[0];
+    expect(card.id).toBe(r.json.id);
+    expect(card.media.src).toBe("");
+    expect(card.excerpt).toMatch(/^You are a careful editor/);
+    // Cards with a picture do not carry the excerpt.
+    const withMedia = (await t.get("/prompts?limit=10")).json.items.find(
+      (c: { media: { src: string } }) => c.media.src,
+    );
+    expect(withMedia.excerpt).toBeUndefined();
+    t.advance(1000);
   });
 
   it("publishes a clean ticket and shows it at the top of the feed", async () => {
