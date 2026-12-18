@@ -20,6 +20,9 @@ export type ErrorCode =
   | "PAYLOAD_TOO_LARGE"
   | "INSUFFICIENT_CREDIT"
   | "TRY_RUN_UNAVAILABLE"
+  | "UNSAFE_MEDIA"
+  | "CHAT_FULL"
+  | "UPSTREAM_FAILED"
   | "INTERNAL";
 
 /** Everything a request may use. Built once per process (or per test). */
@@ -33,6 +36,8 @@ export interface AppDeps {
   rateLimiter: RateLimiter;
   turnstile: TurnstileVerifier;
   moderator: ContentModerator;
+  /** NSFW check of picture bytes sent straight to a model (try-it chat): flags, [] = fine. */
+  imageCheck: (bytes: Uint8Array) => Promise<string[]>;
   /** System models for "Try it" images and prompt verification. */
   ai: SystemAi;
   /** Video model for "Try it" on video prompts (VIDEO_PROVIDER). */

@@ -1,4 +1,5 @@
 // "Try it" on the system model and LLM verification of shared prompts (backlog 2026-12-07, items 1 + 3).
-export { promptTryRoutes, tryRunRoutes } from "./routes";
-export { createSystemAi, llmVerifier, parseVerdict, type SystemAi } from "./ai";
+export { promptTryRoutes, tryChatRoutes, tryRunRoutes } from "./routes";
+export { parseChatReply, TRY_CHAT_LIMITS } from "./chat";
+export { createSystemAi, llmVerifier, parseVerdict, type ChatModel, type SystemAi } from "./ai";
 export { latestVerification, tryRunSupport } from "./service";
