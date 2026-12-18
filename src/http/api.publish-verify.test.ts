@@ -11,6 +11,7 @@ let failing = false;
 const mock = createSystemAi({ AI_PROVIDER: "mock", CF_IMAGE_MODEL: "x", CF_LLM_MODEL: "x" });
 const ai: SystemAi = {
   image: mock.image,
+  chat: mock.chat,
   verifier: {
     model: mock.verifier.model,
     verify: (input) => (failing ? Promise.reject(new Error("quota")) : mock.verifier.verify(input)),
