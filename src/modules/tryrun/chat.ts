@@ -4,7 +4,7 @@ import { schema as s } from "../../db";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { refundCredit, spendCredit } from "../credit";
 import { loadSettings } from "../settings";
-import type { ChatImage, ChatTurn } from "./ai";
+import { AiQuotaError, type ChatImage, type ChatTurn } from "./ai";
 import { loadPrompt } from "./service";
 
 /**
@@ -103,11 +103,19 @@ async function latestChat(deps: AppDeps, userId: string, promptId: string) {
   return c ?? null;
 }
 
+const busyToday = (details?: Record<string, unknown>) =>
+  new ApiError(429, "RATE_LIMITED", "Try-it is busy today, please come back tomorrow", {
+    quota: true,
+    ...details,
+  });
+
 function checkTryable(deps: AppDeps, user: SessionUser, p: Prompt) {
   if (p.status !== "published" && p.authorId !== user.id)
     throw new ApiError(400, "BAD_REQUEST", "Only published prompts can be tried");
   if (!chatAvailable(deps))
     throw new ApiError(503, "TRY_RUN_UNAVAILABLE", "Trying prompts is not open yet");
+  // The free daily allowance is gone: refuse before any Credit is taken.
+  if (deps.ai.quotaExhausted?.()) throw busyToday();
 }
 
 /** GET /api/prompts/:id/try-chat: the viewer's latest chat on this prompt, and the price. */
@@ -117,6 +125,7 @@ export async function getTryChat(deps: AppDeps, user: SessionUser, promptId: str
   const chat = await latestChat(deps, user.id, p.id);
   return {
     available: chatAvailable(deps),
+    busyToday: Boolean(deps.ai.quotaExhausted?.()),
     cost: settings.try_run_cost,
     messageLimit: settings.try_chat_messages,
     drawsImages: p.kind === "image",
@@ -281,6 +290,7 @@ export async function sendTryChatMessage(
       refunded = r.refunded > 0;
       await deps.db.delete(s.tryChats).where(eq(s.tryChats.id, chat.id));
     }
+    if (err instanceof AiQuotaError) throw busyToday({ refunded });
     throw new ApiError(502, "UPSTREAM_FAILED", "The model did not answer, please try again", {
       refunded,
     });

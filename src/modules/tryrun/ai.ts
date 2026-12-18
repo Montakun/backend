@@ -66,7 +66,23 @@ export interface SystemAi {
   image: ImageGenerator;
   verifier: PromptVerifier;
   chat: ChatModel;
+  /** True while the provider's daily free allowance is used up (until it resets). */
+  quotaExhausted?: () => boolean;
 }
+
+/** The provider refused because its daily free allowance is used up. */
+export class AiQuotaError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AiQuotaError";
+  }
+}
+
+/** Workers AI resets the free Neurons at 00:00 UTC. */
+export const nextUtcMidnight = (now: number) => {
+  const d = new Date(now);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+};
 
 export interface AiEnv {
   AI_PROVIDER: "mock" | "cloudflare";
@@ -80,8 +96,18 @@ export function createSystemAi(env: AiEnv, fetcher: typeof fetch = fetch): Syste
   if (env.AI_PROVIDER === "cloudflare") {
     if (!env.CF_ACCOUNT_ID || !env.CF_AI_TOKEN)
       throw new Error("AI_PROVIDER=cloudflare needs CF_ACCOUNT_ID and CF_AI_TOKEN");
-    const run = cloudflareRunner(env.CF_ACCOUNT_ID, env.CF_AI_TOKEN, fetcher);
+    let exhaustedUntil = 0;
+    const raw = cloudflareRunner(env.CF_ACCOUNT_ID, env.CF_AI_TOKEN, fetcher);
+    const run: Runner = async (model, input) => {
+      try {
+        return await raw(model, input);
+      } catch (err) {
+        if (err instanceof AiQuotaError) exhaustedUntil = nextUtcMidnight(Date.now());
+        throw err;
+      }
+    };
     return {
+      quotaExhausted: () => Date.now() < exhaustedUntil,
       image: cloudflareImage(run, env.CF_IMAGE_MODEL),
       verifier: llmVerifier(env.CF_LLM_MODEL, (messages) =>
         run(env.CF_LLM_MODEL, { messages, max_tokens: 1200, temperature: 0 }).then(textOf),
@@ -113,6 +139,9 @@ function cloudflareRunner(accountId: string, token: string, fetcher: typeof fetc
       result?: unknown;
       errors?: { message?: string }[];
     } | null;
+    const detail = json?.errors?.map((e) => e.message).join("; ") ?? "";
+    if (res.status === 429 && /daily free allocation|neurons/i.test(detail))
+      throw new AiQuotaError(`Workers AI ${model}: daily free allowance used up`);
     if (!res.ok || !json?.success)
       throw new Error(
         `Workers AI ${model}: ${res.status} ${json?.errors?.map((e) => e.message).join("; ") ?? ""}`.trim(),
