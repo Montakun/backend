@@ -1,7 +1,14 @@
 import { Hono } from "hono";
 import { noStore, requireUser, uuidParam } from "../../http/helpers";
 import type { AppEnv } from "../../http/types";
-import { getTryRun, getVerification, myRuns, startTryRun, verifyPrompt } from "./service";
+import {
+  getTryRun,
+  getVerification,
+  myRuns,
+  startTryRun,
+  tryRunSupport,
+  verifyPrompt,
+} from "./service";
 
 /** Mounted under /api/prompts: try-it runs and LLM verification of one prompt. */
 export const promptTryRoutes = new Hono<AppEnv>()
@@ -26,9 +33,14 @@ export const promptTryRoutes = new Hono<AppEnv>()
     return c.json(await getVerification(c.get("deps"), user, uuidParam(c)));
   });
 
-/** Mounted under /api/try-runs: polling a video run. */
-export const tryRunRoutes = new Hono<AppEnv>().get("/:id", async (c) => {
-  const user = requireUser(c);
-  noStore(c);
-  return c.json(await getTryRun(c.get("deps"), user, uuidParam(c)));
-});
+/** Mounted under /api/try-runs: which kinds can be tried, and polling a video run. */
+export const tryRunRoutes = new Hono<AppEnv>()
+  .get("/support", (c) => {
+    noStore(c);
+    return c.json(tryRunSupport(c.get("deps")));
+  })
+  .get("/:id", async (c) => {
+    const user = requireUser(c);
+    noStore(c);
+    return c.json(await getTryRun(c.get("deps"), user, uuidParam(c)));
+  });
