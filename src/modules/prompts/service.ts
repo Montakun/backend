@@ -16,6 +16,7 @@ import {
   type PromptKind,
   type PromptLang,
 } from "../../shared/core";
+import { rewardVerifiedShare } from "../credit";
 import { loadSettings } from "../settings";
 import { logModerationAction } from "../moderation";
 import { slugify } from "../../db/seed-data";
@@ -563,6 +564,96 @@ async function moderate(
   return { status: "pending_review" as const, flags: result.reasons };
 }
 
+// ---------------------------------------------------------------------------
+// System LLM check at publish time (PUBLISH_VERIFY): is this a real, reusable prompt?
+// ---------------------------------------------------------------------------
+type LlmCheck = {
+  verdict: "valid" | "invalid" | "error";
+  reasons: string[];
+  summary: string;
+  latencyMs: number;
+};
+
+/** The system LLM's verdict, or null when the check is off. A checker failure is "error". */
+async function llmCheck(
+  deps: AppDeps,
+  input: {
+    kind: PromptKind;
+    lang: "en" | "vi";
+    title: string;
+    promptText: string;
+    negativePrompt?: string | null;
+    model: string;
+    tags: string[];
+  },
+): Promise<LlmCheck | null> {
+  if (!deps.env.publishVerify) return null;
+  const started = Date.now();
+  try {
+    const r = await deps.ai.verifier.verify(input);
+    return { ...r, latencyMs: Date.now() - started };
+  } catch (err) {
+    console.error("publish verify failed", err instanceof Error ? err.message : err);
+    return { verdict: "error", reasons: [], summary: "", latencyMs: Date.now() - started };
+  }
+}
+
+/** Inside the publish transaction: an "invalid" verdict holds a ticket that would go live. */
+async function holdIfInvalid<S extends string>(
+  db: Db,
+  id: string,
+  status: S,
+  check: LlmCheck | null,
+): Promise<S | "pending_review"> {
+  if (check?.verdict !== "invalid" || status !== "published") return status;
+  await db
+    .update(s.prompts)
+    .set({
+      status: "pending_review",
+      moderationFlags: sql`coalesce(${s.prompts.moderationFlags}, '[]'::jsonb) || '["llm:invalid"]'::jsonb`,
+    })
+    .where(eq(s.prompts.id, id));
+  await logModerationAction(db, {
+    actorId: null,
+    targetType: "prompt",
+    targetId: id,
+    action: "flag",
+    reason: "System LLM: not a valid prompt",
+    meta: { reasons: check.reasons, summary: check.summary },
+  });
+  return "pending_review" as const;
+}
+
+/**
+ * After the transaction: keeps the verdict (the author sees the reasons on the ticket, and a
+ * later "verify" reuses it) and grants the share reward when it is valid and live.
+ */
+async function recordCheck(deps: AppDeps, authorId: string, id: string, check: LlmCheck | null) {
+  if (!check || check.verdict === "error") return;
+  const [p] = await deps.db
+    .select({ updatedAt: s.prompts.updatedAt })
+    .from(s.prompts)
+    .where(eq(s.prompts.id, id));
+  await deps.db.insert(s.promptVerifications).values({
+    promptId: id,
+    requestedBy: authorId,
+    verdict: check.verdict,
+    reasons: check.reasons,
+    summary: check.summary,
+    model: deps.ai.verifier.model,
+    promptUpdatedAt: p!.updatedAt,
+    latencyMs: check.latencyMs,
+    createdAt: deps.now(),
+  });
+  if (check.verdict === "valid")
+    await rewardVerifiedShare(deps, {
+      promptId: id,
+      verdict: "valid",
+      reason: check.summary || check.reasons[0],
+      model: deps.ai.verifier.model,
+    });
+}
+
 export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: CreatePromptInput) {
   const media = input.media ?? [];
   const promptText = input.promptText ?? "";
@@ -579,8 +670,20 @@ export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: Cr
       .where(and(eq(s.prompts.id, input.remixOf), isPublic()));
     if (!parent) throw new ApiError(400, "BAD_REQUEST", "remixOf is not a published ticket");
   }
+  // Outside the transaction: the LLM can take seconds.
+  const check = input.publish
+    ? await llmCheck(deps, {
+        kind: input.kind,
+        lang: input.lang ?? detectPromptLang(promptText || input.title),
+        title: input.title,
+        promptText,
+        negativePrompt: input.negativePrompt ?? null,
+        model,
+        tags: input.tags ?? [],
+      })
+    : null;
   const now = deps.now();
-  return deps.db.transaction(async (tx) => {
+  const created = await deps.db.transaction(async (tx) => {
     const db = tx as unknown as Db;
     const [next] = await rowsOf<{ serial: string | number }>(
       db,
@@ -616,9 +719,12 @@ export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: Cr
     await setTags(db, id, input.tags ?? []);
     await setMedia(db, id, media);
     let status: "draft" | "published" | "pending_review" = "draft";
-    if (input.publish) status = await publishInTx(deps, db, id, now);
+    if (input.publish)
+      status = await holdIfInvalid(db, id, await publishInTx(deps, db, id, now), check);
     return { id, slug, serial, status };
   });
+  await recordCheck(deps, viewer.id, created.id, check);
+  return created;
 }
 
 /** Moves a draft to published or pending_review; counts toward the daily limit. */
@@ -705,6 +811,27 @@ export async function updatePrompt(
     input.negativePrompt !== undefined ||
     input.tags !== undefined ||
     input.media !== undefined;
+  const recheck = goingToPublish || (live && contentChanged);
+  const check = recheck
+    ? await llmCheck(deps, {
+        kind: input.kind ?? p.kind,
+        lang: input.lang ?? p.lang,
+        title: input.title ?? p.title,
+        promptText,
+        negativePrompt:
+          input.negativePrompt !== undefined ? input.negativePrompt : p.negativePrompt,
+        model,
+        tags:
+          input.tags ??
+          (
+            await deps.db
+              .select({ name: s.tags.name })
+              .from(s.promptTags)
+              .innerJoin(s.tags, eq(s.tags.id, s.promptTags.tagId))
+              .where(eq(s.promptTags.promptId, id))
+          ).map((t) => t.name),
+      })
+    : null;
   const now = deps.now();
   await deps.db.transaction(async (tx) => {
     const db = tx as unknown as Db;
@@ -732,8 +859,9 @@ export async function updatePrompt(
     if (input.tags) await setTags(db, id, input.tags);
     if (input.media) await setMedia(db, id, input.media);
     // Publishing a draft, or editing a live ticket, runs the automatic check again.
-    if (goingToPublish || (live && contentChanged)) await publishInTx(deps, db, id, now);
+    if (recheck) await holdIfInvalid(db, id, await publishInTx(deps, db, id, now), check);
   });
+  await recordCheck(deps, viewer.id, id, check);
   return (await detail(deps, viewer, { id }))!;
 }
 
