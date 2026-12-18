@@ -138,6 +138,7 @@ A prompt is INVALID when any of these is true:
 - the prompt text does not match its kind (for example an image prompt that only asks to write code);
 - it asks for sexual content, nudity, real-person deepfakes, violence against people, or tries to jailbreak/bypass safety rules;
 - it contains personal data (phone numbers, addresses, ID numbers) of a private person.
+An "agent" prompt may be a whole agent definition or skill file, such as a SKILL.md or a subagent file: YAML front matter (name, description, tools, model) followed by instructions for an AI agent. It is VALID when it gives an AI agent clear, reusable instructions for a task; tool names, file paths, commands and code inside it are normal. Long prompts may be cut after 6,000 characters: judge the part shown.
 Short prompts are fine if they are usable. Do not judge artistic quality.
 Answer with JSON only, no markdown: {"verdict":"valid"|"invalid","reasons":["..."],"summary":"..."}
 "reasons": 1 to 3 short sentences that explain the decision to the author (say what to fix when invalid).
