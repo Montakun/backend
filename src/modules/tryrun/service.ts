@@ -33,6 +33,16 @@ export function publicRun(run: Run, image?: { mime: string; base64: string }) {
 }
 
 /**
+ * Which kinds can be tried right now. A deployed server never sells a mock result: the mock
+ * video provider only points at sample clips that do not exist on the site, so users paid
+ * 1 Credit for an empty player (bug 2026-12-18). Locally the mocks stay on for development.
+ */
+export function tryRunSupport(deps: AppDeps) {
+  const real = (provider: string) => provider !== "mock" || !deps.env.deployed;
+  return { image: real(deps.ai.image.provider), video: real(deps.video.name) };
+}
+
+/**
  * POST /api/prompts/:id/try-run. Image prompts run synchronously (FLUX.1 schnell, ~2 s);
  * video prompts start a job that the client polls with GET /api/try-runs/:id.
  * Each run costs try_run_cost Credit; a failed run is refunded.
@@ -43,6 +53,8 @@ export async function startTryRun(deps: AppDeps, user: SessionUser, promptId: st
     throw new ApiError(400, "BAD_REQUEST", "Only image and video prompts can be tried");
   if (p.status !== "published" && p.authorId !== user.id)
     throw new ApiError(400, "BAD_REQUEST", "Only published prompts can be tried");
+  if (!tryRunSupport(deps)[p.kind])
+    throw new ApiError(503, "TRY_RUN_UNAVAILABLE", `Trying ${p.kind} prompts is not open yet`);
 
   // Protect the free daily allowance of the system model (all users together).
   const since = new Date(deps.now().getTime() - DAY);

@@ -19,6 +19,7 @@ export type ErrorCode =
   | "RATE_LIMITED"
   | "PAYLOAD_TOO_LARGE"
   | "INSUFFICIENT_CREDIT"
+  | "TRY_RUN_UNAVAILABLE"
   | "INTERNAL";
 
 /** Everything a request may use. Built once per process (or per test). */

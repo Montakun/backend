@@ -2,7 +2,8 @@ import { and, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { schema as s } from "../db";
 import { creditBalances } from "../modules/credit";
-import { createSystemAi, llmVerifier, parseVerdict } from "../modules/tryrun";
+import { createSystemAi, llmVerifier, parseVerdict, tryRunSupport } from "../modules/tryrun";
+import type { AppDeps } from "./types";
 import { createMockProvider } from "../modules/video";
 import { createTestApi, type TestApi } from "../test/api";
 
@@ -76,6 +77,23 @@ describe("try-run", () => {
     expect(polled.json.status).toBe("done");
     expect(polled.json.resultUrl).toMatch(/\.mp4$/);
     expect((await t.get(`/try-runs/${r.json.id}`, "lananh")).status).toBe(404);
+  });
+});
+
+describe("try-run support", () => {
+  const deps = (deployed: boolean, image: string, video: string) =>
+    ({ env: { deployed }, ai: { image: { provider: image } }, video: { name: video } }) as AppDeps;
+
+  it("never sells a mock result on a deployed server", () => {
+    expect(tryRunSupport(deps(true, "mock", "mock"))).toEqual({ image: false, video: false });
+    expect(tryRunSupport(deps(true, "cloudflare", "mock"))).toEqual({ image: true, video: false });
+    expect(tryRunSupport(deps(false, "mock", "mock"))).toEqual({ image: true, video: true });
+  });
+
+  it("tells the client which kinds can be tried", async () => {
+    const r = await t.call("GET", "/try-runs/support");
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({ image: true, video: true });
   });
 });
 
