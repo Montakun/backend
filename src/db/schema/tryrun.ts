@@ -61,3 +61,56 @@ export const promptVerifications = pgTable(
   },
   (t) => [index("prompt_verifications_prompt_idx").on(t.promptId, t.createdAt.desc())],
 );
+
+/**
+ * "Try it" chats (2026-12-18): one chat = try_run_cost Credit for up to try_chat_messages user
+ * messages with the system model. Attached images and video frames are sent to the model once
+ * and never stored; only the text and a short note of what was attached are kept.
+ */
+export const tryChatRole = pgEnum("try_chat_role", ["user", "assistant"]);
+
+export const tryChats = pgTable(
+  "try_chats",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    promptId: uuid("prompt_id")
+      .notNull()
+      .references(() => prompts.id, { onDelete: "cascade" }),
+    model: text("model").notNull(),
+    messageLimit: integer("message_limit").notNull(),
+    messagesUsed: integer("messages_used").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("try_chats_user_prompt_idx").on(t.userId, t.promptId, t.createdAt.desc()),
+    index("try_chats_created_idx").on(t.createdAt),
+  ],
+);
+
+export const tryChatMessages = pgTable(
+  "try_chat_messages",
+  {
+    id: id(),
+    chatId: uuid("chat_id")
+      .notNull()
+      .references(() => tryChats.id, { onDelete: "cascade" }),
+    role: tryChatRole("role").notNull(),
+    text: text("text").notNull(),
+    /** What the user attached, e.g. [{ kind: "video", name: "clip.mp4", frames: 6 }]. */
+    attachments: jsonb("attachments")
+      .$type<{ kind: "image" | "video"; name: string; frames: number }[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    /** The image prompt the assistant drew from (image prompts only); the picture is not kept. */
+    imagePrompt: text("image_prompt"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("try_chat_messages_chat_idx").on(t.chatId, t.createdAt),
+    index("try_chat_messages_created_idx").on(t.role, t.createdAt),
+  ],
+);

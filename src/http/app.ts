@@ -19,9 +19,16 @@ import {
   type ContentModerator,
   type MediaScanner,
   type NsfwModelMeta,
+  type ScannedMedia,
 } from "../modules/moderation";
 import { promptRoutes, skillRoutes } from "../modules/prompts";
-import { createSystemAi, promptTryRoutes, tryRunRoutes, type SystemAi } from "../modules/tryrun";
+import {
+  createSystemAi,
+  promptTryRoutes,
+  tryChatRoutes,
+  tryRunRoutes,
+  type SystemAi,
+} from "../modules/tryrun";
 import { getVideoProvider, type VideoProvider } from "../modules/video";
 import {
   commentRoutes,
@@ -40,6 +47,9 @@ import { ApiError, apiError, type AppDeps, type AppEnv } from "./types";
 
 /** Largest JSON request body accepted (file bytes use the signed upload route). */
 export const JSON_BODY_MAX_BYTES = 1024 * 1024;
+/** A try-it chat message carries its pictures inline (12 × ≤ 1.5 MB as base64, at most). */
+export const TRY_CHAT_BODY_MAX_BYTES = 8 * 1024 * 1024;
+const TRY_CHAT_MESSAGE_PATH = /^\/api\/try-chats\/[^/]+\/messages$/;
 
 /** invalid_text_representation, invalid_datetime_format, datetime_field_overflow, numeric_value_out_of_range. */
 const BAD_INPUT_SQLSTATES = new Set(["22P02", "22007", "22008", "22003"]);
@@ -60,17 +70,54 @@ function sqlState(err: unknown): string | undefined {
  * The NSFW scan of uploaded images with Montaku's ONNX classifier (MEDIA_SCAN; auto = on when
  * deployed and the model file is there). Files are read back from local storage or the public R2 URL.
  */
-export function mediaScanners(env: BackendEnv, storage: Storage): MediaScanner[] {
-  if (env.MEDIA_SCAN === "off" || (env.MEDIA_SCAN === "auto" && !env.deployed)) return [];
+/** The NSFW model when media scanning is on (one ONNX session shared by every caller). */
+function nsfwModel(env: BackendEnv) {
+  if (env.MEDIA_SCAN === "off" || (env.MEDIA_SCAN === "auto" && !env.deployed)) return null;
   const dir = resolve(env.MEDIA_SCAN_MODEL_DIR);
   const modelPath = join(dir, "moderation.int8.onnx");
   const metaPath = join(dir, "moderation.meta.json");
   if (!existsSync(modelPath) || !existsSync(metaPath)) {
     if (env.MEDIA_SCAN === "onnx") throw new Error(`MEDIA_SCAN=onnx: no model in ${dir}`);
     console.warn("media scan off: model files not found (MEDIA_SCAN_MODEL_DIR)");
-    return [];
+    return null;
   }
   const meta = JSON.parse(readFileSync(metaPath, "utf8")) as NsfwModelMeta;
+  return { meta, classify: onnxClassifier(modelPath, meta) };
+}
+const nsfwModels = new WeakMap<BackendEnv, ReturnType<typeof nsfwModel>>();
+const nsfwModelOf = (env: BackendEnv) => {
+  if (!nsfwModels.has(env)) nsfwModels.set(env, nsfwModel(env));
+  return nsfwModels.get(env)!;
+};
+
+/** Checks picture bytes with the NSFW model; fails closed. Off locally (like media scans). */
+export function imageChecker(env: BackendEnv) {
+  const model = nsfwModelOf(env);
+  if (!model) return async () => [] as string[];
+  const scanner = nsfwScanner({
+    classify: model.classify,
+    classes: model.meta.classes,
+    read: async (key) => pending.get(key) ?? null,
+    threshold: env.MEDIA_SCAN_THRESHOLD ?? model.meta.sensitive_threshold,
+    videoWithoutPoster: "review",
+  });
+  const pending = new Map<string, Uint8Array>();
+  let n = 0;
+  return async (bytes: Uint8Array) => {
+    const key = `inline:${++n}`;
+    pending.set(key, bytes);
+    try {
+      return await scanner.scan({ key, mime: "image/jpeg" } as ScannedMedia);
+    } finally {
+      pending.delete(key);
+    }
+  };
+}
+
+export function mediaScanners(env: BackendEnv, storage: Storage): MediaScanner[] {
+  const model = nsfwModelOf(env);
+  if (!model) return [];
+  const { meta } = model;
   const read = async (key: string) => {
     if (storage.local && !/^https?:\/\//.test(key)) return storage.local.read(key);
     const res = await fetch(storage.publicUrl(key), { signal: AbortSignal.timeout(20_000) });
@@ -78,7 +125,7 @@ export function mediaScanners(env: BackendEnv, storage: Storage): MediaScanner[]
   };
   return [
     nsfwScanner({
-      classify: onnxClassifier(modelPath, meta),
+      classify: model.classify,
       classes: meta.classes,
       read,
       threshold: env.MEDIA_SCAN_THRESHOLD ?? meta.sensitive_threshold,
@@ -96,6 +143,7 @@ export interface ApiOptions {
   rateLimiter?: RateLimiter;
   turnstile?: TurnstileVerifier;
   moderator?: ContentModerator;
+  imageCheck?: (bytes: Uint8Array) => Promise<string[]>;
   ai?: SystemAi;
   video?: VideoProvider;
 }
@@ -126,6 +174,7 @@ export function createApi(options: ApiOptions = {}) {
             : memoryRateLimiter()),
         turnstile: options.turnstile ?? turnstileVerifier(env.TURNSTILE_SECRET_KEY),
         moderator: options.moderator ?? keywordModerator(mediaScanners(env, storage)),
+        imageCheck: options.imageCheck ?? imageChecker(env),
         ai: options.ai ?? createSystemAi(env),
         video: options.video ?? getVideoProvider(env.VIDEO_PROVIDER),
       };
@@ -137,10 +186,19 @@ export function createApi(options: ApiOptions = {}) {
     onError: (c) => apiError(c, 413, "PAYLOAD_TOO_LARGE", "Request body is too large"),
   });
 
+  const chatBodyLimit = bodyLimit({
+    maxSize: TRY_CHAT_BODY_MAX_BYTES,
+    onError: (c) => apiError(c, 413, "PAYLOAD_TOO_LARGE", "Request body is too large"),
+  });
+
   const app = new Hono<AppEnv>()
     .basePath("/api")
     .use((c, next) =>
-      c.req.path.startsWith("/api/uploads/local/") ? next() : jsonBodyLimit(c, next),
+      c.req.path.startsWith("/api/uploads/local/")
+        ? next()
+        : TRY_CHAT_MESSAGE_PATH.test(c.req.path)
+          ? chatBodyLimit(c, next)
+          : jsonBodyLimit(c, next),
     )
     .use(async (c, next) => {
       const d = await deps();
@@ -187,6 +245,7 @@ export function createApi(options: ApiOptions = {}) {
     .route("/prompts", reportRoutes)
     .route("/prompts", promptTryRoutes)
     .route("/try-runs", tryRunRoutes)
+    .route("/try-chats", tryChatRoutes)
     .route("/comments", commentRoutes)
     .route("/skills", skillRoutes)
     .route("/users", userRoutes)

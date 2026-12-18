@@ -10,7 +10,7 @@ const DAY = 86_400_000;
 type Prompt = typeof s.prompts.$inferSelect;
 type Run = typeof s.tryRuns.$inferSelect;
 
-async function loadPrompt(deps: AppDeps, viewer: SessionUser | null, id: string) {
+export async function loadPrompt(deps: AppDeps, viewer: SessionUser | null, id: string) {
   const [p] = await deps.db.select().from(s.prompts).where(eq(s.prompts.id, id)).limit(1);
   if (!p || !canSee(p, viewer)) throw new ApiError(404, "NOT_FOUND", "No such prompt");
   return p;

@@ -40,9 +40,32 @@ export interface PromptVerifier {
   verify(input: VerifyInput): Promise<VerifyResult>;
 }
 
+/** One picture sent to the chat model (an attached image or a frame cut from a video). */
+export interface ChatImage {
+  mime: string;
+  base64: string;
+}
+export interface ChatTurn {
+  role: "user" | "assistant";
+  text: string;
+}
+export interface ChatInput {
+  system: string;
+  /** Earlier turns, text only (pictures are sent once, with the turn they came with). */
+  history: ChatTurn[];
+  text: string;
+  images: ChatImage[];
+}
+export interface ChatModel {
+  readonly provider: string;
+  readonly model: string;
+  reply(input: ChatInput): Promise<string>;
+}
+
 export interface SystemAi {
   image: ImageGenerator;
   verifier: PromptVerifier;
+  chat: ChatModel;
 }
 
 export interface AiEnv {
@@ -63,9 +86,10 @@ export function createSystemAi(env: AiEnv, fetcher: typeof fetch = fetch): Syste
       verifier: llmVerifier(env.CF_LLM_MODEL, (messages) =>
         run(env.CF_LLM_MODEL, { messages, max_tokens: 1200, temperature: 0 }).then(textOf),
       ),
+      chat: cloudflareChat(run, env.CF_LLM_MODEL),
     };
   }
-  return { image: mockImage(), verifier: mockVerifier() };
+  return { image: mockImage(), verifier: mockVerifier(), chat: mockChat() };
 }
 
 // ---------------------------------------------------------------------------
@@ -110,6 +134,35 @@ function cloudflareImage(run: Runner, model: string): ImageGenerator {
       })) as { image?: string };
       if (!result?.image) throw new Error("Workers AI returned no image");
       return { mime: "image/jpeg", base64: result.image };
+    },
+  };
+}
+
+/**
+ * Chat with a vision model (Gemma 4 takes text and images). Pictures go as OpenAI-style
+ * image_url parts with data URLs on the newest user turn only.
+ */
+function cloudflareChat(run: Runner, model: string): ChatModel {
+  return {
+    provider: "cloudflare",
+    model,
+    async reply(input) {
+      const last =
+        input.images.length === 0
+          ? input.text
+          : [
+              { type: "text", text: input.text },
+              ...input.images.map((img) => ({
+                type: "image_url",
+                image_url: { url: `data:${img.mime};base64,${img.base64}` },
+              })),
+            ];
+      const messages = [
+        { role: "system", content: input.system },
+        ...input.history.map((t) => ({ role: t.role, content: t.text })),
+        { role: "user", content: last },
+      ];
+      return textOf(await run(model, { messages, max_tokens: 900, temperature: 0.6 }));
     },
   };
 }
@@ -215,6 +268,22 @@ function mockImage(): ImageGenerator {
         );
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768"><rect width="100%" height="100%" fill="#e9e4da"/><text x="50%" y="50%" font-family="sans-serif" font-size="20" text-anchor="middle" fill="#333">${esc}</text></svg>`;
       return { mime: "image/svg+xml", base64: Buffer.from(svg).toString("base64") };
+    },
+  };
+}
+
+function mockChat(): ChatModel {
+  return {
+    provider: "mock",
+    model: "mock-chat",
+    async reply(input) {
+      if (input.text.includes("[fail]")) throw new Error("MOCK_FAILURE");
+      const seen = input.images.length ? ` I see ${input.images.length} picture(s).` : "";
+      const draws = input.system.includes("image_prompt") && !input.text.endsWith("?");
+      return JSON.stringify({
+        reply: `Mock reply to: ${input.text.slice(0, 80)}.${seen}`,
+        image_prompt: draws ? input.text.slice(0, 500) : null,
+      });
     },
   };
 }

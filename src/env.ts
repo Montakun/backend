@@ -75,6 +75,8 @@ const schema = z
     MEDIA_SCAN_VIDEO: z.enum(["review", "allow"]).default("review"),
     /** Try-it runs per 24 h for all users together (keeps us inside the free allowance). */
     TRY_RUN_DAILY_LIMIT: z.coerce.number().int().positive().default(150),
+    /** Try-it chat messages per 24 h for all users together (Workers AI free allowance). */
+    TRY_CHAT_DAILY_MESSAGES: z.coerce.number().int().positive().default(300),
     CRON_SECRET: z
       .string()
       .min(16)

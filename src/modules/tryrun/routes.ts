@@ -1,6 +1,7 @@
 import { Hono } from "hono";
-import { noStore, requireUser, uuidParam } from "../../http/helpers";
+import { body, noStore, requireUser, uuidParam } from "../../http/helpers";
 import type { AppEnv } from "../../http/types";
+import { getTryChat, sendMessageSchema, sendTryChatMessage, startTryChat } from "./chat";
 import {
   getTryRun,
   getVerification,
@@ -16,6 +17,16 @@ export const promptTryRoutes = new Hono<AppEnv>()
     const user = requireUser(c);
     noStore(c);
     return c.json(await startTryRun(c.get("deps"), user, uuidParam(c)), 201);
+  })
+  .get("/:id/try-chat", async (c) => {
+    const user = requireUser(c);
+    noStore(c);
+    return c.json(await getTryChat(c.get("deps"), user, uuidParam(c)));
+  })
+  .post("/:id/try-chat", async (c) => {
+    const user = requireUser(c);
+    noStore(c);
+    return c.json(await startTryChat(c.get("deps"), user, uuidParam(c)), 201);
   })
   .get("/:id/try-runs", async (c) => {
     const user = requireUser(c);
@@ -44,3 +55,11 @@ export const tryRunRoutes = new Hono<AppEnv>()
     noStore(c);
     return c.json(await getTryRun(c.get("deps"), user, uuidParam(c)));
   });
+
+/** Mounted under /api/try-chats: one message of a try-it chat (pictures inline, ≤ 8 MB body). */
+export const tryChatRoutes = new Hono<AppEnv>().post("/:id/messages", async (c) => {
+  const user = requireUser(c);
+  noStore(c);
+  const input = await body(c, sendMessageSchema);
+  return c.json(await sendTryChatMessage(c.get("deps"), user, uuidParam(c), input));
+});
