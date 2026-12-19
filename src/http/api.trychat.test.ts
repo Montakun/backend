@@ -254,3 +254,51 @@ describe("try-chat when the free daily allowance is used up", () => {
     expect((await creditBalances(q.db, id)).available).toBe(before);
   }, 60_000);
 });
+
+describe("own chat model (CHAT_URL)", () => {
+  const env = {
+    AI_PROVIDER: "cloudflare" as const,
+    CF_ACCOUNT_ID: "acc",
+    CF_AI_TOKEN: "tok",
+    CF_IMAGE_MODEL: "img",
+    CF_LLM_MODEL: "llm",
+    CHAT_URL: "https://chat.example/v1/",
+    CHAT_API_KEY: "secret",
+  };
+  const input = { system: "s", history: [], text: "hi", images: [] };
+
+  it("asks the own model first, with its key, OpenAI-style", async () => {
+    const calls: { url: string; auth?: string; body: { model: string } }[] = [];
+    const fetcher = (async (url: string, init: RequestInit) => {
+      calls.push({
+        url,
+        auth: (init.headers as Record<string, string>).Authorization,
+        body: JSON.parse(init.body as string),
+      });
+      return Response.json({ choices: [{ message: { content: '{"reply":"own"}' } }] });
+    }) as unknown as typeof fetch;
+    const ai = createSystemAi(env, fetcher);
+    expect(ai.chat.provider).toBe("self-hosted");
+    expect(ai.quotaExhausted).toBeUndefined();
+    expect(await ai.chat.reply(input)).toBe('{"reply":"own"}');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      url: "https://chat.example/v1/chat/completions",
+      auth: "Bearer secret",
+      body: { model: "montaku-chat-4b" },
+    });
+  });
+
+  it("falls back to Workers AI when the own model fails", async () => {
+    const urls: string[] = [];
+    const fetcher = (async (url: string) => {
+      urls.push(url);
+      if (url.startsWith("https://chat.example")) return new Response("down", { status: 502 });
+      return Response.json({ success: true, result: { response: '{"reply":"cf"}' } });
+    }) as unknown as typeof fetch;
+    const ai = createSystemAi(env, fetcher);
+    expect(await ai.chat.reply(input)).toBe('{"reply":"cf"}');
+    expect(urls).toHaveLength(2);
+    expect(urls[1]).toContain("api.cloudflare.com");
+  });
+});
