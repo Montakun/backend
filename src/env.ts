@@ -61,6 +61,12 @@ const schema = z
     CF_AI_TOKEN: optionalString,
     CF_IMAGE_MODEL: z.string().default("@cf/black-forest-labs/flux-1-schnell"),
     CF_LLM_MODEL: z.string().default("@cf/google/gemma-4-26b-a4b-it"),
+    /** Own chat model (OpenAI-compatible, base URL ending in /v1) for Try-it; Workers AI is the fallback. */
+    CHAT_URL: optionalString,
+    CHAT_API_KEY: optionalString,
+    CHAT_MODEL: z.string().default("montaku-chat-4b"),
+    /** How long to wait for the own model before falling back (CPU answers take 20-60 s). */
+    CHAT_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(110_000).default(75_000),
     /**
      * NSFW check of uploaded images at publish time with Montaku's own ONNX classifier
      * (models/moderation.int8.onnx). auto (default): on when deployed. A flagged prompt waits

@@ -66,7 +66,7 @@ export interface SystemAi {
   image: ImageGenerator;
   verifier: PromptVerifier;
   chat: ChatModel;
-  /** True while the provider's daily free allowance is used up (until it resets). */
+  /** True while the chat model cannot answer today (Workers AI free allowance used up). */
   quotaExhausted?: () => boolean;
 }
 
@@ -90,9 +90,38 @@ export interface AiEnv {
   CF_AI_TOKEN?: string;
   CF_IMAGE_MODEL: string;
   CF_LLM_MODEL: string;
+  /**
+   * Self-hosted chat model with an OpenAI-compatible API (llama.cpp llama-server on the
+   * Oracle VM, 2026-12-19): base URL ending in /v1. When set, Try-it chat goes there first
+   * and falls back to Workers AI if it fails or is too slow.
+   */
+  CHAT_URL?: string;
+  CHAT_API_KEY?: string;
+  CHAT_MODEL?: string;
+  CHAT_TIMEOUT_MS?: number;
 }
 
 export function createSystemAi(env: AiEnv, fetcher: typeof fetch = fetch): SystemAi {
+  const base = baseSystemAi(env, fetcher);
+  if (!env.CHAT_URL) return base;
+  const own = openAiChat(
+    {
+      url: env.CHAT_URL,
+      apiKey: env.CHAT_API_KEY,
+      model: env.CHAT_MODEL ?? "montaku-chat-4b",
+      timeoutMs: env.CHAT_TIMEOUT_MS ?? 75_000,
+    },
+    fetcher,
+  );
+  return {
+    ...base,
+    // The own model has no daily allowance; Workers AI is only the fallback now.
+    quotaExhausted: undefined,
+    chat: base.chat.provider === "mock" ? own : withFallback(own, base.chat),
+  };
+}
+
+function baseSystemAi(env: AiEnv, fetcher: typeof fetch): SystemAi {
   if (env.AI_PROVIDER === "cloudflare") {
     if (!env.CF_ACCOUNT_ID || !env.CF_AI_TOKEN)
       throw new Error("AI_PROVIDER=cloudflare needs CF_ACCOUNT_ID and CF_AI_TOKEN");
@@ -176,22 +205,88 @@ function cloudflareChat(run: Runner, model: string): ChatModel {
     provider: "cloudflare",
     model,
     async reply(input) {
-      const last =
-        input.images.length === 0
-          ? input.text
-          : [
-              { type: "text", text: input.text },
-              ...input.images.map((img) => ({
-                type: "image_url",
-                image_url: { url: `data:${img.mime};base64,${img.base64}` },
-              })),
-            ];
-      const messages = [
-        { role: "system", content: input.system },
-        ...input.history.map((t) => ({ role: t.role, content: t.text })),
-        { role: "user", content: last },
-      ];
+      const messages = chatMessages(input);
       return textOf(await run(model, { messages, max_tokens: 900, temperature: 0.6 }));
+    },
+  };
+}
+
+/** OpenAI-style messages; pictures go as image_url data URLs on the newest user turn only. */
+function chatMessages(input: ChatInput) {
+  const last =
+    input.images.length === 0
+      ? input.text
+      : [
+          { type: "text", text: input.text },
+          ...input.images.map((img) => ({
+            type: "image_url",
+            image_url: { url: `data:${img.mime};base64,${img.base64}` },
+          })),
+        ];
+  return [
+    { role: "system", content: input.system },
+    ...input.history.map((t) => ({ role: t.role, content: t.text })),
+    { role: "user", content: last },
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// Self-hosted chat (OpenAI-compatible: POST {url}/chat/completions)
+// ---------------------------------------------------------------------------
+interface OpenAiChatConfig {
+  url: string;
+  apiKey?: string;
+  model: string;
+  timeoutMs: number;
+}
+
+function openAiChat(cfg: OpenAiChatConfig, fetcher: typeof fetch): ChatModel {
+  const endpoint = `${cfg.url.replace(/\/+$/, "")}/chat/completions`;
+  return {
+    provider: "self-hosted",
+    model: cfg.model,
+    async reply(input) {
+      const res = await fetcher(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
+        },
+        body: JSON.stringify({
+          model: cfg.model,
+          messages: chatMessages(input),
+          // The fine-tuned model answers in ~80 words plus an image prompt; on CPU every
+          // token costs time, so cap it.
+          max_tokens: 500,
+          temperature: 0.6,
+        }),
+        signal: AbortSignal.timeout(cfg.timeoutMs),
+      });
+      const json = (await res.json().catch(() => null)) as unknown;
+      if (!res.ok) throw new Error(`self-hosted chat: ${res.status}`);
+      const text = textOf(json);
+      if (!text) throw new Error("self-hosted chat: empty answer");
+      return text;
+    },
+  };
+}
+
+/** Try the primary model; on any failure (down, slow, bad answer) ask the backup. */
+function withFallback(primary: ChatModel, backup: ChatModel): ChatModel {
+  return {
+    provider: primary.provider,
+    model: primary.model,
+    async reply(input) {
+      try {
+        return await primary.reply(input);
+      } catch (err) {
+        console.error(
+          "chat fallback",
+          `${primary.provider} -> ${backup.provider}:`,
+          err instanceof Error ? err.message : err,
+        );
+        return backup.reply(input);
+      }
     },
   };
 }
