@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { schema as s } from "../db";
 import { creditBalances } from "../modules/credit";
-import { createSystemAi, parseChatReply } from "../modules/tryrun";
+import { AiQuotaError, createSystemAi, parseChatReply } from "../modules/tryrun";
 import { createTestApi, type TestApi } from "../test/api";
 
 /** "Try it" as a chat (2026-12-18): 1 Credit opens a chat of try_chat_messages messages. */
@@ -182,4 +182,75 @@ describe("parseChatReply", () => {
     });
     expect(parseChatReply("Just text")).toEqual({ reply: "Just text", imagePrompt: null });
   });
+});
+
+describe("try-chat when the free daily allowance is used up", () => {
+  const quota429 = (async () =>
+    new Response(
+      JSON.stringify({
+        success: false,
+        errors: [{ message: "you have used up your daily free allocation of 10,000 neurons" }],
+      }),
+      { status: 429, headers: { "content-type": "application/json" } },
+    )) as unknown as typeof fetch;
+
+  it("Workers AI marks itself exhausted after a daily-allowance 429", async () => {
+    const ai = createSystemAi(
+      {
+        AI_PROVIDER: "cloudflare",
+        CF_ACCOUNT_ID: "acc",
+        CF_AI_TOKEN: "tok",
+        CF_IMAGE_MODEL: "img",
+        CF_LLM_MODEL: "llm",
+      },
+      quota429,
+    );
+    expect(ai.quotaExhausted?.()).toBe(false);
+    await expect(
+      ai.chat.reply({ system: "s", history: [], text: "hi", images: [] }),
+    ).rejects.toThrow(AiQuotaError);
+    expect(ai.quotaExhausted?.()).toBe(true);
+  });
+
+  it("refunds a chat whose first message hit the quota, then refuses new chats before charging", async () => {
+    let exhausted = false;
+    const base = createSystemAi({ AI_PROVIDER: "mock", CF_IMAGE_MODEL: "x", CF_LLM_MODEL: "x" });
+    const q = await createTestApi({
+      ai: {
+        ...base,
+        quotaExhausted: () => exhausted,
+        chat: {
+          ...base.chat,
+          reply: async () => {
+            exhausted = true;
+            throw new AiQuotaError("used up");
+          },
+        },
+      },
+      imageCheck: async () => [],
+    });
+    const p = (
+      await q.db
+        .select()
+        .from(s.prompts)
+        .where(and(eq(s.prompts.kind, "app"), eq(s.prompts.status, "published")))
+        .limit(1)
+    )[0]!;
+    const id = (await q.db.select().from(s.profiles).where(eq(s.profiles.handle, "lananh")))[0]!.id;
+    const before = (await creditBalances(q.db, id)).available;
+    const { json } = await q.call("POST", `/prompts/${p.id}/try-chat`, { as: "lananh" });
+    const r = await q.call("POST", `/try-chats/${json.chat.id}/messages`, {
+      as: "lananh",
+      body: { text: "hi" },
+    });
+    expect(r.status).toBe(429);
+    expect(r.json.error.details).toEqual({ quota: true, refunded: true });
+    expect((await creditBalances(q.db, id)).available).toBe(before);
+
+    const info = await q.call("GET", `/prompts/${p.id}/try-chat`, { as: "lananh" });
+    expect(info.json).toMatchObject({ busyToday: true, chat: null });
+    const again = await q.call("POST", `/prompts/${p.id}/try-chat`, { as: "lananh" });
+    expect(again.status).toBe(429);
+    expect((await creditBalances(q.db, id)).available).toBe(before);
+  }, 60_000);
 });
