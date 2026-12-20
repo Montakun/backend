@@ -42,6 +42,19 @@ export function words(q: string): string[] {
   );
 }
 
+/**
+ * Cache key of a question: every folded word and number, in order. Unlike `words` nothing is
+ * dropped, so "video 5 giây" and "video 8 giây" never share an answer.
+ */
+export function questionKey(q: string): string {
+  return (
+    foldDiacritics(q)
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu)
+      ?.join(" ") ?? ""
+  );
+}
+
 /** Words that say nothing about the subject (EN + VI, folded). */
 const STOP = new Set(
   (

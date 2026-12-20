@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { schema as s } from "../db";
-import { askedKind, parseAnswer, words } from "../modules/ask";
+import { askedKind, parseAnswer, questionKey, words } from "../modules/ask";
 import { creditBalances } from "../modules/credit";
 import { saveSettings } from "../modules/settings";
 import { createSystemAi, type SystemAi } from "../modules/tryrun";
@@ -63,6 +63,11 @@ describe("ask · retrieval", () => {
     expect(askedKind("something nice")).toBeNull();
   });
 
+  it("keeps every word and number in the cache key", () => {
+    expect(questionKey("Video cafe dài 5 giây?")).toBe("video cafe dai 5 giay");
+    expect(questionKey("video cafe dài 5 giây")).not.toBe(questionKey("video cafe dài 8 giây"));
+  });
+
   it("indexes embeddings with the cron job, only once per text", async () => {
     const first = await t.call("POST", "/internal/cron/embed");
     expect(first.status).toBe(200);
@@ -120,6 +125,21 @@ describe("ask · answers and Credit", () => {
     expect(r.json).toMatchObject({ mode: "answer", cached: true, charged: 0 });
     expect(r.json.usage.usedToday).toBe(0);
     expect(asked.length).toBe(calls);
+  });
+
+  it("does not reuse an answer for a question that differs only by a number", async () => {
+    const calls = asked.length;
+    const a = await t.call("POST", "/ask", {
+      as: "minhthu",
+      body: { question: "video cafe dài 5 giây" },
+    });
+    const b = await t.call("POST", "/ask", {
+      as: "minhthu",
+      body: { question: "video cafe dài 8 giây" },
+    });
+    expect(a.json.cached).toBeUndefined();
+    expect(b.json.cached).toBeUndefined();
+    expect(asked.length).toBe(calls + 2);
   });
 
   it("asks before charging once the free answers are used, then charges 1 Credit on yes", async () => {
