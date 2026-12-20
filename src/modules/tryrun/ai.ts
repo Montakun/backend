@@ -252,7 +252,17 @@ function cloudflareChat(run: Runner, model: string): ChatModel {
     model,
     async reply(input) {
       const messages = chatMessages(input);
-      return textOf(await run(model, { messages, max_tokens: 900, temperature: 0.6 }));
+      // Gemma 4 thinks by default and can spend the whole token budget on reasoning,
+      // which leaves an empty answer. Turn thinking off: replies come in 1-4 s instead
+      // of 20-30 s and cost about a fifth of the Neurons.
+      return textOf(
+        await run(model, {
+          messages,
+          max_tokens: 900,
+          temperature: 0.6,
+          chat_template_kwargs: { enable_thinking: false },
+        }),
+      );
     },
   };
 }
