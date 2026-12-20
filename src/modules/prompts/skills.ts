@@ -1,4 +1,4 @@
-import { and, desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { schema as s, type Db } from "../../db";
 import { decodeCursor, encodeCursor } from "../../http/helpers";
@@ -283,3 +283,15 @@ export async function skillById(deps: AppDeps, id: string) {
 export const skillPromptsWhere = (skillId: string) =>
   sql`${s.prompts.id} in (select prompt_id from prompt_skills where skill_id = ${skillId})
     and ${s.prompts.status} = 'published' and ${s.prompts.deletedAt} is null`;
+
+/** Skills for the given ids, in that order (assistant results). Unknown ids are left out. */
+export async function skillsByIds(deps: AppDeps, ids: string[]): Promise<Skill[]> {
+  if (!ids.length) return [];
+  const rows = (await deps.db
+    .select(skillColumns)
+    .from(s.skills)
+    .leftJoin(s.profiles, eq(s.profiles.id, s.skills.createdBy))
+    .where(inArray(s.skills.id, ids))) as SkillRow[];
+  const byId = new Map(rows.map((r) => [r.id, toSkill(deps, r, true)]));
+  return ids.flatMap((id) => byId.get(id) ?? []);
+}

@@ -1,4 +1,4 @@
-export { creditRoutes, cronRoutes } from "./routes";
+export { creditRoutes, cronRoutes, registerCronJob } from "./routes";
 export {
   awardMilestones,
   creditBalances,

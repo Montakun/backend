@@ -1,0 +1,19 @@
+# Embedding bake-off (2026-12-20)
+
+Data: 15 prompts, 4 skills.
+
+| Model | Questions | Hit@1 | Hit@5 | MRR@10 | P@5 | Time | ~Neurons |
+|---|---|---|---|---|---|---|---|
+| mock-embed | 35 | 0.571 | 0.771 | 0.647 | 0.223 | 0.0 s | 0.0 |
+
+Skipped (no relevant document in the data): product photo of a coffee cup on a wooden table; ảnh sản phẩm cà phê phong cách tối giản; a bowl of pho food photography; chụp ảnh món phở bò nghi ngút khói; slow motion video of pouring coffee; an agent that reviews pull requests; agent tự động review code; write SEO blog posts automatically; agent viết bài chuẩn SEO; generate unit tests for my code; viết test tự động cho dự án; translate my website into Vietnamese; dịch nội dung sang tiếng Anh; design a database schema; hướng dẫn agent làm việc với git
+
+### mock-embed: misses
+- Tôi muốn ảnh chân dung người bán hàng rong buổi tối → rank 14; top: Timelapse chợ nổi Cái Răng / Trợ lý viết kịch bản TikTok 30 giây cho shop thời trang / Tiny Saigon alley café diorama
+- logo design for a bakery → rank 7; top: Portrait of a Phú Quốc fisherman / ComfyUI SDXL portrait workflow / Hội An lantern seller at blue hour
+- nhân vật phong cách anime dưới mưa → rank 11; top: ComfyUI SDXL portrait workflow / Landing page bán khoá học tiếng Nhật / Kodak film colour LoRA
+- misty pine hills landscape → rank 9; top: Tách clip highlight từ livestream / Kodak film colour LoRA / Hội An lantern seller at blue hour
+- chân dung ngư dân trên biển → rank 16; top: ComfyUI SDXL portrait workflow / n8n RSS autopost / Bộ sticker bánh mì đội nón lá
+- mô hình thu nhỏ quán cà phê Sài Gòn → rank 18; top: Poster lễ hội âm nhạc Đà Lạt / Bộ sticker bánh mì đội nón lá / Hội An lantern seller at blue hour
+- summarise long documents → rank 12; top: Hội An lantern seller at blue hour / Giọt sương trên lá sen Đồng Tháp / Poster lễ hội âm nhạc Đà Lạt
+- tóm tắt tài liệu dài → rank 7; top: Portrait of a Phú Quốc fisherman / Poster lễ hội âm nhạc Đà Lạt / Tiny Saigon alley café diorama

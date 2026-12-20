@@ -34,6 +34,10 @@ export const SETTING_SCHEMAS = {
   share_reward_credit: z.number().int().min(0).max(100),
   share_reward_daily_cap: z.number().int().min(0).max(50),
   try_chat_messages: z.number().int().min(1).max(50),
+  /** Assistant questions with an AI answer that are free each Vietnam day (Phúc 20/12: 10). */
+  ask_free_daily: z.number().int().min(0).max(100),
+  /** Credit for one more answer after the free ones, only after the person says yes. */
+  ask_cost: z.number().int().min(1).max(100),
 } as const;
 export type SettingKey = keyof typeof SETTING_SCHEMAS;
 export type Settings = { [K in SettingKey]: z.infer<(typeof SETTING_SCHEMAS)[K]> };
@@ -54,6 +58,8 @@ export const DEFAULT_SETTINGS: Settings = {
   share_reward_credit: 1,
   share_reward_daily_cap: 3,
   try_chat_messages: 10,
+  ask_free_daily: 10,
+  ask_cost: 1,
 };
 
 export const settingsPatchSchema = z

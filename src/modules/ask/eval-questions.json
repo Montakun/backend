@@ -1,0 +1,285 @@
+[
+  {
+    "q": "I want a cinematic portrait of a street vendor at night",
+    "lang": "en",
+    "any": ["vendor", "seller", "street food"],
+    "kind": "image"
+  },
+  {
+    "q": "Tôi muốn ảnh chân dung người bán hàng rong buổi tối",
+    "lang": "vi",
+    "any": ["vendor", "seller", "ban hang", "street"],
+    "kind": "image"
+  },
+  {
+    "q": "poster for a music festival",
+    "lang": "en",
+    "any": ["poster", "festival"],
+    "kind": "image"
+  },
+  {
+    "q": "làm poster sự kiện âm nhạc tối giản",
+    "lang": "vi",
+    "any": ["poster", "festival", "le hoi"],
+    "kind": "image"
+  },
+  {
+    "q": "drone video over rice terraces at sunrise",
+    "lang": "en",
+    "any": ["drone", "terrace", "ruong"],
+    "kind": "video"
+  },
+  {
+    "q": "video flycam ruộng bậc thang lúc bình minh",
+    "lang": "vi",
+    "any": ["drone", "terrace", "ruong", "flycam"],
+    "kind": "video"
+  },
+  {
+    "q": "cute mascot sticker set",
+    "lang": "en",
+    "any": ["mascot", "sticker"],
+    "kind": "image"
+  },
+  {
+    "q": "bộ sticker linh vật dễ thương",
+    "lang": "vi",
+    "any": ["mascot", "sticker", "linh vat"],
+    "kind": "image"
+  },
+  {
+    "q": "product photo of a coffee cup on a wooden table",
+    "lang": "en",
+    "any": ["coffee", "ca phe", "cup"],
+    "kind": "image"
+  },
+  {
+    "q": "ảnh sản phẩm cà phê phong cách tối giản",
+    "lang": "vi",
+    "any": ["coffee", "ca phe", "product"],
+    "kind": "image"
+  },
+  {
+    "q": "logo design for a bakery",
+    "lang": "en",
+    "any": ["logo", "bakery", "banh"],
+    "kind": "image"
+  },
+  {
+    "q": "thiết kế logo cho tiệm bánh mì",
+    "lang": "vi",
+    "any": ["logo", "banh mi", "bakery"],
+    "kind": "image"
+  },
+  {
+    "q": "a bowl of pho food photography",
+    "lang": "en",
+    "any": ["pho", "noodle", "bun"],
+    "kind": "image"
+  },
+  {
+    "q": "chụp ảnh món phở bò nghi ngút khói",
+    "lang": "vi",
+    "any": ["pho", "noodle"],
+    "kind": "image"
+  },
+  {
+    "q": "anime style character in the rain",
+    "lang": "en",
+    "any": ["anime", "rain", "mua"],
+    "kind": "image"
+  },
+  {
+    "q": "nhân vật phong cách anime dưới mưa",
+    "lang": "vi",
+    "any": ["anime", "rain", "mua"],
+    "kind": "image"
+  },
+  {
+    "q": "old town lanterns at blue hour",
+    "lang": "en",
+    "any": ["lantern", "den long", "hoi an"],
+    "kind": "image"
+  },
+  {
+    "q": "phố cổ Hội An đèn lồng",
+    "lang": "vi",
+    "any": ["hoi an", "lantern", "den long"],
+    "kind": "image"
+  },
+  {
+    "q": "misty pine hills landscape",
+    "lang": "en",
+    "any": ["pine", "thong", "fog", "mist", "suong"],
+    "kind": "image"
+  },
+  {
+    "q": "phong cảnh đồi thông sương mù Đà Lạt",
+    "lang": "vi",
+    "any": ["da lat", "pine", "thong", "suong"],
+    "kind": "image"
+  },
+  {
+    "q": "a fisherman portrait by the sea",
+    "lang": "en",
+    "any": ["fisherman", "ngu dan", "fishing"],
+    "kind": "image"
+  },
+  {
+    "q": "chân dung ngư dân trên biển",
+    "lang": "vi",
+    "any": ["fisherman", "ngu dan", "bien"],
+    "kind": "image"
+  },
+  {
+    "q": "dew on a lotus leaf macro",
+    "lang": "en",
+    "any": ["lotus", "sen", "dew"],
+    "kind": "image"
+  },
+  {
+    "q": "ảnh macro giọt sương trên lá sen",
+    "lang": "vi",
+    "any": ["lotus", "sen", "suong"],
+    "kind": "image"
+  },
+  {
+    "q": "miniature diorama of a city cafe",
+    "lang": "en",
+    "any": ["diorama", "miniature", "tiny"],
+    "kind": "image"
+  },
+  {
+    "q": "mô hình thu nhỏ quán cà phê Sài Gòn",
+    "lang": "vi",
+    "any": ["diorama", "miniature", "tiny", "sai gon", "saigon"],
+    "kind": "image"
+  },
+  {
+    "q": "slow motion video of pouring coffee",
+    "lang": "en",
+    "any": ["slow motion", "coffee", "ca phe", "pour"],
+    "kind": "video"
+  },
+  {
+    "q": "video quảng cáo sản phẩm 8 giây",
+    "lang": "vi",
+    "any": ["video", "second", "giay", "product"],
+    "kind": "video"
+  },
+  {
+    "q": "TikTok script with a strong hook",
+    "lang": "en",
+    "any": ["tiktok", "hook", "script"]
+  },
+  {
+    "q": "kịch bản TikTok 3 giây đầu thu hút",
+    "lang": "vi",
+    "any": ["tiktok", "hook", "kich ban", "script"]
+  },
+  {
+    "q": "an agent that reviews pull requests",
+    "lang": "en",
+    "any": ["review", "pull request", "code review"],
+    "kind": "agent"
+  },
+  {
+    "q": "agent tự động review code",
+    "lang": "vi",
+    "any": ["review", "code review", "pull request"],
+    "kind": "agent"
+  },
+  {
+    "q": "write SEO blog posts automatically",
+    "lang": "en",
+    "any": ["seo", "blog"]
+  },
+  {
+    "q": "agent viết bài chuẩn SEO",
+    "lang": "vi",
+    "any": ["seo", "blog", "bai viet"]
+  },
+  {
+    "q": "generate unit tests for my code",
+    "lang": "en",
+    "any": ["test", "unit test", "testing"],
+    "kind": "agent"
+  },
+  {
+    "q": "viết test tự động cho dự án",
+    "lang": "vi",
+    "any": ["test", "testing"],
+    "kind": "agent"
+  },
+  {
+    "q": "a landing page for my app",
+    "lang": "en",
+    "any": ["landing", "website", "web"]
+  },
+  {
+    "q": "tạo website giới thiệu sản phẩm",
+    "lang": "vi",
+    "any": ["landing", "website", "web"]
+  },
+  {
+    "q": "ComfyUI workflow for portraits",
+    "lang": "en",
+    "any": ["comfyui", "workflow"]
+  },
+  {
+    "q": "workflow ComfyUI chân dung SDXL",
+    "lang": "vi",
+    "any": ["comfyui", "sdxl", "workflow"]
+  },
+  {
+    "q": "film colour LoRA for landscapes",
+    "lang": "en",
+    "any": ["lora", "film", "kodak"]
+  },
+  {
+    "q": "LoRA màu phim Kodak",
+    "lang": "vi",
+    "any": ["lora", "kodak", "film"]
+  },
+  {
+    "q": "automate posting RSS to Facebook",
+    "lang": "en",
+    "any": ["rss", "facebook", "n8n"]
+  },
+  {
+    "q": "tự động đăng bài từ RSS lên fanpage",
+    "lang": "vi",
+    "any": ["rss", "facebook", "n8n", "fanpage"]
+  },
+  {
+    "q": "summarise long documents",
+    "lang": "en",
+    "any": ["summar", "tom tat"]
+  },
+  {
+    "q": "tóm tắt tài liệu dài",
+    "lang": "vi",
+    "any": ["summar", "tom tat"]
+  },
+  {
+    "q": "translate my website into Vietnamese",
+    "lang": "en",
+    "any": ["translat", "dich", "vietnamese"]
+  },
+  {
+    "q": "dịch nội dung sang tiếng Anh",
+    "lang": "vi",
+    "any": ["translat", "dich", "english"]
+  },
+  {
+    "q": "design a database schema",
+    "lang": "en",
+    "any": ["database", "schema", "sql"]
+  },
+  {
+    "q": "hướng dẫn agent làm việc với git",
+    "lang": "vi",
+    "any": ["git", "commit", "branch"],
+    "kind": "agent"
+  }
+]

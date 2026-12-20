@@ -50,10 +50,17 @@ export interface SpendResult {
  */
 export async function spendCredit(
   deps: AppDeps,
-  input: { userId: string; key: string; reason?: string; source?: Record<string, unknown> },
+  input: {
+    userId: string;
+    key: string;
+    reason?: string;
+    source?: Record<string, unknown>;
+    /** Price in Credit; defaults to try_run_cost. */
+    cost?: number;
+  },
 ): Promise<SpendResult> {
   const now = deps.now();
-  const { try_run_cost: cost } = await loadSettings(deps.db);
+  const cost = input.cost ?? (await loadSettings(deps.db)).try_run_cost;
   return inTx(deps, async (db) => {
     const user = await lockUser(db, input.userId);
     const ledgerKey = `spend:${input.key}`;
