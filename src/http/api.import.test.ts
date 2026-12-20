@@ -55,6 +55,49 @@ const item = (key: string, extra: Record<string, unknown> = {}) => {
   };
 };
 
+describe("content import · skill authors", () => {
+  it("keeps the GitHub owner as author and fills crawler facts", async () => {
+    const promptText = "You review pull requests and list bugs by severity.";
+    const r = await t.call("POST", "/internal/import/prompts", {
+      body: {
+        items: [
+          {
+            source: {
+              platform: "github",
+              url: "https://github.com/openclaw/openclaw/blob/main/skills/code-review/SKILL.md",
+              author: "openclaw",
+            },
+            contentHash: sha(promptText),
+            kind: "agent",
+            title: "code-review",
+            promptText,
+            model: "Any LLM",
+            skills: [
+              {
+                name: "code-review-gh",
+                type: "skill_md",
+                url: "https://github.com/openclaw/openclaw/blob/main/skills/code-review/SKILL.md",
+                description: "Reads a diff and lists bugs by severity.",
+                stars: 8400,
+                license: "MIT",
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(r.status).toBe(200);
+    const k = await t.get("/skills/code-review-gh");
+    expect(k.json.skill).toMatchObject({
+      description: "Reads a diff and lists bugs by severity.",
+      author: { name: "openclaw", url: "https://github.com/openclaw" },
+      source: { host: "github.com", repo: "openclaw/openclaw", stars: 8400, license: "MIT" },
+    });
+    const found = await t.get<{ items: { slug: string }[] }>("/skills?q=openclaw");
+    expect(found.json.items.map((x) => x.slug)).toContain("code-review-gh");
+  });
+});
+
 describe("content import", () => {
   it("creates the curator account and publishes with the source credited", async () => {
     const key = await uploadAsCurator();

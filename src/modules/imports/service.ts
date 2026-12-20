@@ -14,7 +14,7 @@ import {
 import { checkUploadFor, objectKey } from "../../storage";
 import { publishInTx, setMedia, setTags, type MediaRow } from "../prompts/service";
 import type { VerifyResult } from "../tryrun/ai";
-import { SKILL_TYPES, skillTypeIn } from "../prompts/skills";
+import { githubOwner, SKILL_TYPES, skillTypeIn } from "../prompts/skills";
 
 /**
  * Content import for the data pipeline (Montakun/crawl-tools): prompts found on Reddit, TikTok,
@@ -237,6 +237,12 @@ export const importItemSchema = z.object({
         name: z.string().trim().min(2).max(80),
         type: z.enum(SKILL_TYPES).default("other"),
         url: httpUrl.optional(),
+        /** Optional facts from the crawler, filled in when the skill has none yet. */
+        description: z.string().trim().max(2000).optional(),
+        author: z.string().trim().min(1).max(80).optional(),
+        authorUrl: httpUrl.optional(),
+        stars: z.number().int().min(0).max(100_000_000).optional(),
+        license: z.string().trim().min(1).max(64).optional(),
       }),
     )
     .max(10)
@@ -525,7 +531,11 @@ async function linkSkills(
   const ids = new Set<string>();
   for (const k of skills) {
     const [hit] = await db
-      .select({ id: s.skills.id })
+      .select({
+        id: s.skills.id,
+        description: s.skills.description,
+        authorName: s.skills.authorName,
+      })
       .from(s.skills)
       .where(
         k.url
@@ -535,6 +545,16 @@ async function linkSkills(
       .limit(1);
     if (hit) {
       ids.add(hit.id);
+      const fill = {
+        ...(!hit.description && k.description ? { description: k.description } : {}),
+        ...(!hit.authorName && k.author
+          ? { authorName: k.author, authorUrl: k.authorUrl ?? null }
+          : {}),
+        ...(k.stars !== undefined ? { sourceStars: k.stars } : {}),
+        ...(k.license ? { sourceLicense: k.license } : {}),
+      };
+      if (Object.keys(fill).length)
+        await db.update(s.skills).set(fill).where(eq(s.skills.id, hit.id));
       continue;
     }
     const base = slugify(k.name) || "skill";
@@ -553,8 +573,12 @@ async function linkSkills(
         slug,
         name: k.name,
         kind: skillTypeIn(k.type),
-        description: "",
+        description: k.description ?? "",
         url: k.url ?? null,
+        authorName: k.author ?? githubOwner(k.url)?.name ?? null,
+        authorUrl: k.authorUrl ?? githubOwner(k.url)?.url ?? null,
+        sourceStars: k.stars ?? null,
+        sourceLicense: k.license ?? null,
         createdBy: authorId,
         createdAt: deps.now(),
       })
