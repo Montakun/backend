@@ -198,7 +198,12 @@ Answer with JSON only, no markdown: {"reply":"...","image_prompt":null}`;
 }
 
 /** Tolerant read of the model's JSON; plain text becomes the reply. */
-export function parseChatReply(text: string): { reply: string; imagePrompt: string | null } {
+export function parseChatReply(text: string): {
+  reply: string;
+  imagePrompt: string | null;
+  /** The JSON answer was cut off (token limit): fields were read from the part that came. */
+  partial?: true;
+} {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start !== -1 && end > start) {
@@ -215,10 +220,35 @@ export function parseChatReply(text: string): { reply: string; imagePrompt: stri
         };
       }
     } catch {
-      // fall through to plain text
+      // fall through: maybe cut off
+    }
+  }
+  // A cut-off answer such as {"reply":"Here it is.","image_prompt  — never show raw JSON.
+  if (start !== -1 && /"reply"\s*:/.test(text)) {
+    const reply = jsonField(text, "reply");
+    if (reply != null) {
+      const ip = jsonField(text, "image_prompt")?.trim() ?? "";
+      return {
+        reply: reply.trim().slice(0, 4000),
+        // A half image prompt is still worth drawing if it says something.
+        imagePrompt: ip.length >= 20 ? ip.slice(0, 2000) : null,
+        partial: true,
+      };
     }
   }
   return { reply: text.trim().slice(0, 4000), imagePrompt: null };
+}
+
+/** A string field of a JSON object that may be cut off before its closing quote. */
+function jsonField(text: string, key: string): string | null {
+  const m = new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)`).exec(text);
+  if (!m) return null;
+  const body = m[1]!.replace(/\\(u[0-9a-fA-F]{0,3})?$/, ""); // drop a cut escape
+  try {
+    return JSON.parse(`"${body}"`) as string;
+  } catch {
+    return body;
+  }
 }
 
 const decoded = (b64: string) => Buffer.from(b64, "base64");
@@ -266,7 +296,7 @@ export async function sendTryChatMessage(
     ? `\n[Attached: ${input.attachments.map((a) => (a.kind === "video" ? `video "${a.name}" as ${a.frames.length} frames` : `image "${a.name}"`)).join(", ")}]`
     : "";
 
-  let parsed: { reply: string; imagePrompt: string | null };
+  let parsed: ReturnType<typeof parseChatReply>;
   try {
     parsed = parseChatReply(
       await deps.ai.chat.reply({
@@ -295,6 +325,11 @@ export async function sendTryChatMessage(
       refunded,
     });
   }
+
+  // The answer was cut before its image prompt: on the first turn the user's own text is
+  // the prompt they want to see, so draw that rather than nothing.
+  if (p.kind === "image" && !parsed.imagePrompt && parsed.partial && input.text.trim())
+    parsed.imagePrompt = input.text.trim().slice(0, 2000);
 
   let image: { mime: string; base64: string } | undefined;
   let imageFailed = false;
