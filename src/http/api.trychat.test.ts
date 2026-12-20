@@ -182,6 +182,26 @@ describe("parseChatReply", () => {
     });
     expect(parseChatReply("Just text")).toEqual({ reply: "Just text", imagePrompt: null });
   });
+
+  it("reads a cut-off JSON answer instead of showing raw JSON", () => {
+    expect(parseChatReply('{"reply":"Here is your villain.","image_prompt')).toEqual({
+      reply: "Here is your villain.",
+      imagePrompt: null,
+      partial: true,
+    });
+    expect(
+      parseChatReply(
+        '{"reply":"Done \\"ok\\"","image_prompt":"a warlord on a war rig at sunset, dust',
+      ),
+    ).toEqual({
+      reply: 'Done "ok"',
+      imagePrompt: "a warlord on a war rig at sunset, dust",
+      partial: true,
+    });
+    expect(parseChatReply('{"reply":"Half a sentence')).toMatchObject({
+      reply: "Half a sentence",
+    });
+  });
 });
 
 describe("try-chat when the free daily allowance is used up", () => {

@@ -258,7 +258,7 @@ function cloudflareChat(run: Runner, model: string): ChatModel {
       return textOf(
         await run(model, {
           messages,
-          max_tokens: 900,
+          max_tokens: 1500,
           temperature: 0.6,
           chat_template_kwargs: { enable_thinking: false },
         }),
