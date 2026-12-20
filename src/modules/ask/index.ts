@@ -1,0 +1,9 @@
+// Public surface of the ask module (assistant: hybrid RAG over prompts and skills).
+import { registerCronJob } from "../credit";
+import { indexEmbeddings } from "./service";
+
+registerCronJob("embed", (deps) => indexEmbeddings(deps));
+
+export { askRoutes } from "./routes";
+export { ask, askSchema, askUsage, indexEmbeddings, parseAnswer } from "./service";
+export { askedKind, retrieve, words } from "./retrieve";

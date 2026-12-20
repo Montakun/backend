@@ -67,6 +67,10 @@ const schema = z
     CHAT_MODEL: z.string().default("montaku-chat-4b"),
     /** How long to wait for the own model before falling back (CPU answers take 20-60 s). */
     CHAT_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(110_000).default(75_000),
+    /** Embedding model of the assistant's semantic search (Workers AI). */
+    CF_EMBED_MODEL: z.string().default("@cf/google/embeddinggemma-300m"),
+    /** Site-wide cap of AI answers from the assistant per day (protects the free Neurons). */
+    ASK_DAILY_ANSWERS: z.coerce.number().int().positive().default(400),
     /**
      * NSFW check of uploaded images at publish time with Montaku's own ONNX classifier
      * (models/moderation.int8.onnx). auto (default): on when deployed. A flagged prompt waits

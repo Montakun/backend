@@ -50,6 +50,13 @@
       "when": 1797733413090,
       "tag": "20261220022333_skill_author",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797734314543,
+      "tag": "20261220023834_ask_assistant",
+      "breakpoints": true
     }
   ]
 }

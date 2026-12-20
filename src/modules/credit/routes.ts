@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
 import { noStore, pageQuery, query, requireUser } from "../../http/helpers";
-import { ApiError, type AppEnv, type Ctx } from "../../http/types";
+import { ApiError, type AppDeps, type AppEnv, type Ctx } from "../../http/types";
 import { awardMilestones, releaseCredit, scoreLikes, wallet, type JobResult } from "./service";
 
 export const creditRoutes = new Hono<AppEnv>().get("/wallet", async (c) => {
@@ -30,11 +30,19 @@ function requireCron(c: Ctx) {
     throw new ApiError(401, "UNAUTHENTICATED", "Bad cron token");
 }
 
-const jobs = {
+const jobs: Record<string, (deps: AppDeps) => Promise<JobResult>> = {
   "score-likes": scoreLikes,
   "award-milestones": awardMilestones,
   "release-credit": releaseCredit,
-} as const;
+};
+
+/** Jobs of other modules: called by name only, never by "all" (Credit jobs stay alone there). */
+const extraJobs: Record<string, (deps: AppDeps) => Promise<JobResult>> = {};
+
+/** Lets another module add a job to /internal/cron/:job without an import cycle. */
+export function registerCronJob(name: string, run: (deps: AppDeps) => Promise<JobResult>) {
+  extraJobs[name] = run;
+}
 
 /** POST /api/internal/cron/:job (Vercel Cron sends GET, so both are accepted). */
 export const cronRoutes = new Hono<AppEnv>().on(["GET", "POST"], "/:job", async (c) => {
@@ -51,7 +59,7 @@ export const cronRoutes = new Hono<AppEnv>().on(["GET", "POST"], "/:job", async 
       details,
     });
   }
-  const run = jobs[job as keyof typeof jobs];
+  const run = jobs[job] ?? extraJobs[job];
   if (!run) throw new ApiError(404, "NOT_FOUND", "No such job");
   return c.json(await run(deps));
 });

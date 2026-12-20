@@ -19,6 +19,7 @@ export type ErrorCode =
   | "RATE_LIMITED"
   | "PAYLOAD_TOO_LARGE"
   | "INSUFFICIENT_CREDIT"
+  | "ASK_LIMIT"
   | "TRY_RUN_UNAVAILABLE"
   | "UNSAFE_MEDIA"
   | "CHAT_FULL"

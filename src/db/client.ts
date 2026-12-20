@@ -1,5 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { unaccent } from "@electric-sql/pglite/contrib/unaccent";
+import { vector } from "@electric-sql/pglite-pgvector";
 import type { SQL } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
@@ -27,7 +28,7 @@ export interface Database {
 
 /** Postgres compiled to WASM, in process. In memory unless a data folder is given. */
 export async function openPglite(dataDir?: string): Promise<Database> {
-  const client = await PGlite.create({ dataDir, extensions: { unaccent } });
+  const client = await PGlite.create({ dataDir, extensions: { unaccent, vector } });
   return {
     db: drizzlePglite(client, { schema }) as unknown as Db,
     kind: "pglite",

@@ -3,10 +3,14 @@ export { promptTryRoutes, tryChatRoutes, tryRunRoutes } from "./routes";
 export { parseChatReply, TRY_CHAT_LIMITS } from "./chat";
 export {
   AiQuotaError,
+  cloudflareEmbedder,
+  cloudflareRunner,
   createSystemAi,
+  mockEmbedder,
   llmVerifier,
   parseVerdict,
   type ChatModel,
+  type Embedder,
   type SystemAi,
 } from "./ai";
 export { latestVerification, tryRunSupport } from "./service";

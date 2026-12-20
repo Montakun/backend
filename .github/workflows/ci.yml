@@ -79,7 +79,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:17
+        image: pgvector/pgvector:pg17 # Postgres 17 + pgvector (assistant embeddings), like Supabase
         env:
           POSTGRES_USER: montaku
           POSTGRES_PASSWORD: montaku # gitleaks:allow (throwaway CI container)

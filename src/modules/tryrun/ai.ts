@@ -62,10 +62,21 @@ export interface ChatModel {
   reply(input: ChatInput): Promise<string>;
 }
 
+/**
+ * Text embeddings for the assistant's semantic search. "query" and "document" may be encoded
+ * differently (EmbeddingGemma wants task prefixes).
+ */
+export interface Embedder {
+  readonly provider: string;
+  readonly model: string;
+  embed(texts: string[], as: "query" | "document"): Promise<number[][]>;
+}
+
 export interface SystemAi {
   image: ImageGenerator;
   verifier: PromptVerifier;
   chat: ChatModel;
+  embed: Embedder;
   /** True while the chat model cannot answer today (Workers AI free allowance used up). */
   quotaExhausted?: () => boolean;
 }
@@ -99,7 +110,11 @@ export interface AiEnv {
   CHAT_API_KEY?: string;
   CHAT_MODEL?: string;
   CHAT_TIMEOUT_MS?: number;
+  /** Workers AI embedding model for the assistant (EmbeddingGemma or bge-m3, under test). */
+  CF_EMBED_MODEL?: string;
 }
+
+export const DEFAULT_EMBED_MODEL = "@cf/google/embeddinggemma-300m";
 
 export function createSystemAi(env: AiEnv, fetcher: typeof fetch = fetch): SystemAi {
   const base = baseSystemAi(env, fetcher);
@@ -142,17 +157,22 @@ function baseSystemAi(env: AiEnv, fetcher: typeof fetch): SystemAi {
         run(env.CF_LLM_MODEL, { messages, max_tokens: 1200, temperature: 0 }).then(textOf),
       ),
       chat: cloudflareChat(run, env.CF_LLM_MODEL),
+      embed: cloudflareEmbedder(run, env.CF_EMBED_MODEL ?? DEFAULT_EMBED_MODEL),
     };
   }
-  return { image: mockImage(), verifier: mockVerifier(), chat: mockChat() };
+  return { image: mockImage(), verifier: mockVerifier(), chat: mockChat(), embed: mockEmbedder() };
 }
 
 // ---------------------------------------------------------------------------
 // Cloudflare Workers AI (REST: POST /accounts/:id/ai/run/:model)
 // ---------------------------------------------------------------------------
-type Runner = (model: string, input: Record<string, unknown>) => Promise<unknown>;
+export type Runner = (model: string, input: Record<string, unknown>) => Promise<unknown>;
 
-function cloudflareRunner(accountId: string, token: string, fetcher: typeof fetch): Runner {
+export function cloudflareRunner(
+  accountId: string,
+  token: string,
+  fetcher: typeof fetch = fetch,
+): Runner {
   return async (model, input) => {
     const res = await fetcher(
       `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`,
@@ -192,6 +212,32 @@ function cloudflareImage(run: Runner, model: string): ImageGenerator {
       })) as { image?: string };
       if (!result?.image) throw new Error("Workers AI returned no image");
       return { mime: "image/jpeg", base64: result.image };
+    },
+  };
+}
+
+/**
+ * Embeddings on Workers AI: both candidates take { text: string[] } and answer { data, shape }.
+ * EmbeddingGemma was trained with task prefixes; bge-m3 takes plain text.
+ */
+export function cloudflareEmbedder(run: Runner, model: string): Embedder {
+  const gemma = /embeddinggemma/i.test(model);
+  const prefix = (t: string, as: "query" | "document") =>
+    !gemma ? t : as === "query" ? `task: search result | query: ${t}` : `title: none | text: ${t}`;
+  return {
+    provider: "cloudflare",
+    model,
+    async embed(texts, as) {
+      const out: number[][] = [];
+      // Small batches keep each request well under the model's input limits.
+      for (let i = 0; i < texts.length; i += 16) {
+        const batch = texts.slice(i, i + 16).map((t) => prefix(t.slice(0, 2000), as));
+        const result = (await run(model, { text: batch })) as { data?: number[][] };
+        if (!Array.isArray(result?.data) || result.data.length !== batch.length)
+          throw new Error(`Workers AI ${model}: no embeddings`);
+        out.push(...result.data);
+      }
+      return out;
     },
   };
 }
@@ -393,6 +439,35 @@ function mockImage(): ImageGenerator {
         );
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768"><rect width="100%" height="100%" fill="#e9e4da"/><text x="50%" y="50%" font-family="sans-serif" font-size="20" text-anchor="middle" fill="#333">${esc}</text></svg>`;
       return { mime: "image/svg+xml", base64: Buffer.from(svg).toString("base64") };
+    },
+  };
+}
+
+/**
+ * Offline embedder for dev and tests: hashed bag of folded words and their 3-letter pieces,
+ * normalised. Shares words → close vectors, which is enough to test the ranking.
+ */
+export function mockEmbedder(dims = 128): Embedder {
+  const fold = (t: string) =>
+    t.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/gi, "d").toLowerCase();
+  const hash = (w: string) => {
+    let h = 2166136261;
+    for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w.charCodeAt(i), 16777619);
+    return (h >>> 0) % dims;
+  };
+  return {
+    provider: "mock",
+    model: "mock-embed",
+    async embed(texts) {
+      return texts.map((t) => {
+        const v = new Array<number>(dims).fill(0);
+        for (const w of fold(t).match(/[\p{L}\p{N}]+/gu) ?? []) {
+          v[hash(w)]! += 1;
+          for (let i = 0; i + 3 <= w.length; i++) v[hash(`#${w.slice(i, i + 3)}`)]! += 0.3;
+        }
+        const n = Math.hypot(...v) || 1;
+        return v.map((x) => Math.round((x / n) * 1e6) / 1e6);
+      });
     },
   };
 }

@@ -8,6 +8,7 @@ import { createAuthenticator } from "../auth";
 import { openDatabase, type Database } from "../db";
 import { backendEnv, type BackendEnv } from "../env";
 import { accountRoutes, devRoutes, loadSessionUser } from "../modules/accounts";
+import { askRoutes } from "../modules/ask";
 import { creditRoutes, cronRoutes } from "../modules/credit";
 import { importRoutes } from "../modules/imports";
 import {
@@ -248,6 +249,7 @@ export function createApi(options: ApiOptions = {}) {
     .route("/try-chats", tryChatRoutes)
     .route("/comments", commentRoutes)
     .route("/skills", skillRoutes)
+    .route("/ask", askRoutes)
     .route("/users", userRoutes)
     .route("/leaderboard", leaderboardRoutes)
     .route("/notifications", notificationRoutes)

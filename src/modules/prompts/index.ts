@@ -28,4 +28,11 @@ export {
   toTsQuery,
   type Detail,
 } from "./service";
-export { listSkills, skillsQuery, SKILL_TYPES, type Skill, type SkillType } from "./skills";
+export {
+  listSkills,
+  skillsByIds,
+  skillsQuery,
+  SKILL_TYPES,
+  type Skill,
+  type SkillType,
+} from "./skills";
