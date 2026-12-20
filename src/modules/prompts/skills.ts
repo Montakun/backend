@@ -20,10 +20,27 @@ export interface SkillChip {
   name: string;
   type: SkillType;
 }
+/** Who wrote the skill: the GitHub owner for crawled skills, else the person who added it. */
+export interface SkillAuthor {
+  name: string;
+  url?: string;
+  handle?: string;
+  avatarUrl?: string | null;
+}
+/** Where the skill lives: a GitHub repo (with stars and licence when known) or another host. */
+export interface SkillSource {
+  host: string;
+  repo?: string;
+  url: string;
+  stars?: number;
+  license?: string;
+}
 export interface Skill extends SkillChip {
   description: string;
   promptCount: number;
   createdBy: Author | null;
+  author: SkillAuthor | null;
+  source: SkillSource | null;
   url?: string;
   fileUrl?: string;
 }
@@ -73,6 +90,30 @@ export async function createSkill(deps: AppDeps, db: Db, viewer: SessionUser, in
   return row!;
 }
 
+/** Owner of a github.com URL, e.g. https://github.com/openclaw/x/blob/… → openclaw. */
+export function githubOwner(url: string | null | undefined) {
+  const m = url?.match(/^https:\/\/github\.com\/([A-Za-z0-9-]{1,39})\/([\w.-]{1,100})(?:[/?#]|$)/);
+  return m ? { name: m[1]!, url: `https://github.com/${m[1]}`, repo: `${m[1]}/${m[2]}` } : null;
+}
+
+function sourceOf(r: SkillRow): SkillSource | null {
+  if (!r.url) return null;
+  let host: string;
+  try {
+    host = new URL(r.url).hostname.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+  const gh = githubOwner(r.url);
+  return {
+    host,
+    url: r.url,
+    ...(gh ? { repo: gh.repo } : {}),
+    ...(r.sourceStars !== null ? { stars: r.sourceStars } : {}),
+    ...(r.sourceLicense ? { license: r.sourceLicense } : {}),
+  };
+}
+
 const promptCount =
   sql<number>`(select count(*) from prompt_skills ps join prompts p on p.id = ps.prompt_id
   where ps.skill_id = ${s.skills.id} and p.status = 'published' and p.deleted_at is null)`.mapWith(
@@ -87,6 +128,10 @@ const skillColumns = {
   description: s.skills.description,
   url: s.skills.url,
   fileKey: s.skills.fileKey,
+  skillAuthorName: s.skills.authorName,
+  skillAuthorUrl: s.skills.authorUrl,
+  sourceStars: s.skills.sourceStars,
+  sourceLicense: s.skills.sourceLicense,
   promptCount,
   cTs: sql<string>`${s.skills.createdAt}::text`,
   authorId: s.profiles.id,
@@ -102,6 +147,10 @@ type SkillRow = {
   description: string | null;
   url: string | null;
   fileKey: string | null;
+  skillAuthorName: string | null;
+  skillAuthorUrl: string | null;
+  sourceStars: number | null;
+  sourceLicense: string | null;
   promptCount: number;
   cTs: string;
   authorId: string | null;
@@ -109,6 +158,20 @@ type SkillRow = {
   authorName: string | null;
   authorAvatar: string | null;
 };
+
+function authorOf(r: SkillRow): SkillAuthor | null {
+  if (r.skillAuthorName)
+    return { name: r.skillAuthorName, ...(r.skillAuthorUrl ? { url: r.skillAuthorUrl } : {}) };
+  const gh = githubOwner(r.url);
+  if (gh) return { name: gh.name, url: gh.url };
+  if (r.authorHandle)
+    return {
+      name: r.authorName || r.authorHandle,
+      handle: r.authorHandle,
+      avatarUrl: r.authorAvatar,
+    };
+  return null;
+}
 
 function toSkill(deps: AppDeps, r: SkillRow, full = false): Skill {
   return {
@@ -127,6 +190,8 @@ function toSkill(deps: AppDeps, r: SkillRow, full = false): Skill {
             avatarUrl: r.authorAvatar,
           })
         : null,
+    author: authorOf(r),
+    source: sourceOf(r),
     ...(full && r.url ? { url: r.url } : {}),
     ...(full && r.fileKey ? { fileUrl: deps.storage.publicUrl(r.fileKey) } : {}),
   };
@@ -135,6 +200,8 @@ function toSkill(deps: AppDeps, r: SkillRow, full = false): Skill {
 export const skillsQuery = z.object({
   q: z.string().trim().max(100).optional(),
   type: z.enum(SKILL_TYPES).optional(),
+  /** new (default): newest first; popular: most published prompts; stars: GitHub stars. */
+  sort: z.enum(["new", "popular", "stars"]).default("new"),
   cursor: z.string().max(500).optional(),
   limit: z.coerce.number().int().min(1).max(60).default(30),
 });
@@ -142,12 +209,38 @@ export const skillsQuery = z.object({
 export async function listSkills(deps: AppDeps, q: z.infer<typeof skillsQuery>, extra?: SQL) {
   const conds: (SQL | undefined)[] = [extra];
   if (q.type) conds.push(eq(s.skills.kind, skillTypeIn(q.type)));
-  if (q.q)
+  if (q.q) {
+    const like = `%${foldDiacritics(q.q)
+      .toLowerCase()
+      .replace(/[%_\\]/g, "")}%`;
     conds.push(
-      sql`extensions.unaccent(lower(${s.skills.name})) like ${`%${foldDiacritics(q.q)
-        .toLowerCase()
-        .replace(/[%_\\]/g, "")}%`}`,
+      sql`(extensions.unaccent(lower(${s.skills.name})) like ${like}
+        or extensions.unaccent(lower(coalesce(${s.skills.authorName}, ''))) like ${like}
+        or lower(coalesce(${s.skills.url}, '')) like ${like})`,
     );
+  }
+  if (q.sort !== "new") {
+    // Ranked lists page by offset: counts change too often for a stable keyset.
+    const c = decodeCursor(q.cursor, 1);
+    const offset = c && typeof c[0] === "number" ? c[0] : 0;
+    const rank =
+      q.sort === "popular"
+        ? [desc(promptCount), desc(s.skills.createdAt), desc(s.skills.id)]
+        : [sql`${s.skills.sourceStars} desc nulls last`, desc(promptCount), desc(s.skills.id)];
+    const rows = (await deps.db
+      .select(skillColumns)
+      .from(s.skills)
+      .leftJoin(s.profiles, eq(s.profiles.id, s.skills.createdBy))
+      .where(and(...conds))
+      .orderBy(...rank)
+      .limit(q.limit + 1)
+      .offset(offset)) as SkillRow[];
+    const more = rows.length > q.limit;
+    return {
+      items: rows.slice(0, q.limit).map((r) => toSkill(deps, r)),
+      nextCursor: more ? encodeCursor([offset + q.limit]) : null,
+    };
+  }
   const c = decodeCursor(q.cursor, 2);
   if (c)
     conds.push(

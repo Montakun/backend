@@ -43,6 +43,13 @@
       "when": 1797576655489,
       "tag": "20261218080000_try_chat",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797733413090,
+      "tag": "20261220022333_skill_author",
+      "breakpoints": true
     }
   ]
 }

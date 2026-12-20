@@ -215,6 +215,20 @@ describe("skills, profiles, leaderboard", () => {
     expect((await t.get("/skills/nope")).status).toBe(404);
   });
 
+  it("names each skill's author and ranks by prompt count", async () => {
+    const popular = await t.get<{ items: { slug: string; promptCount: number }[] }>(
+      "/skills?sort=popular",
+    );
+    const counts = popular.json.items.map((k) => k.promptCount);
+    expect(counts).toEqual([...counts].sort((a, b) => b - a));
+    const one = await t.get("/skills/kodak-film-colour-lora");
+    expect(one.json.skill.author).toMatchObject({ name: expect.any(String) });
+    expect(one.json.skill.source).toMatchObject({
+      host: "example.com",
+      url: "https://example.com/kodak-lora",
+    });
+  });
+
   it("shows a public profile and the creator's tabs", async () => {
     const p = await t.get("/users/minhthu");
     expect(p.json).toMatchObject({

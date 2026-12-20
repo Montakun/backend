@@ -139,6 +139,12 @@ export const skills = pgTable("skills", {
   description: text("description"),
   url: text("url"),
   fileKey: text("file_key"),
+  /** Who wrote the skill (GitHub owner or person); not the account that imported it. */
+  authorName: text("author_name"),
+  authorUrl: text("author_url"),
+  /** Source repo facts when known (GitHub crawl): stars and SPDX licence id. */
+  sourceStars: integer("source_stars"),
+  sourceLicense: text("source_license"),
   createdBy: uuid("created_by").references(() => profiles.id, { onDelete: "set null" }),
   ...timestamps,
 });
