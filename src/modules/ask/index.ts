@@ -6,4 +6,4 @@ registerCronJob("embed", (deps) => indexEmbeddings(deps));
 
 export { askRoutes } from "./routes";
 export { ask, askSchema, askUsage, indexEmbeddings, parseAnswer } from "./service";
-export { askedKind, retrieve, words } from "./retrieve";
+export { askedKind, questionKey, retrieve, words } from "./retrieve";

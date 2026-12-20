@@ -6,7 +6,7 @@ import { vnDayStart } from "../../shared/core";
 import { creditBalances, refundCredit, spendCredit, type JobResult } from "../credit";
 import { buildCards, cardColumns, publicCard, skillsByIds, type CardRow } from "../prompts";
 import { loadSettings } from "../settings";
-import { retrieve, sha256, words, type Ranked } from "./retrieve";
+import { questionKey, retrieve, sha256, type Ranked } from "./retrieve";
 
 /**
  * "Ask the assistant" (concept A, chosen 2026-12-20): someone describes what they want to make,
@@ -203,7 +203,7 @@ async function save(deps: AppDeps, row: Omit<typeof s.askMessages.$inferInsert, 
 export async function ask(deps: AppDeps, user: SessionUser | null, input: AskInput) {
   const settings = await loadSettings(deps.db);
   const lang = input.lang ?? guessLang(input.question);
-  const questionHash = sha256(`${lang}:${words(input.question).join(" ")}`);
+  const questionHash = sha256(`${lang}:${questionKey(input.question)}`);
   const base = { userId: user?.id ?? null, question: input.question, questionHash, lang };
 
   const retrieval = await retrieve(deps, input.question);
