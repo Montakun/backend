@@ -34,7 +34,7 @@ docker compose up --build
 
 `compose.yaml` dựng hai service:
 
-- `db`: `postgres:17-alpine`, dữ liệu ở volume `pgdata`, không mở cổng ra máy.
+- `db`: `pgvector/pgvector:pg17` (Postgres 17 + pgvector cho trợ lý), dữ liệu ở volume `pgdata`, không mở cổng ra máy.
 - `backend`: image từ `Dockerfile` (Node 24 alpine, chạy bằng user `node`, chỉ có dependency production), cổng `4000` chỉ trên `127.0.0.1` (đổi bằng `BACKEND_PORT=4100 docker compose up`). Khi khởi động, server chạy `supabase/bootstrap.sql` + migration chưa chạy (`DB_MIGRATE=1`) rồi thêm seed nếu chưa có (`SEED=1`), sau đó mới nhận request. File upload nằm ở volume `uploads`.
 
 Thử nhanh:

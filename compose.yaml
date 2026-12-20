@@ -7,7 +7,7 @@ name: montaku-backend
 
 services:
   db:
-    image: postgres:17-alpine
+    image: pgvector/pgvector:pg17 # Postgres 17 + pgvector, like Supabase
     environment:
       POSTGRES_USER: montaku
       # Local demo only; the port is not published, only the backend reaches it.
