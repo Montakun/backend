@@ -17,6 +17,11 @@ export const ACTION_LIMITS = {
   /** Every follow notifies somebody. */
   follow: [[60, HOUR]],
   report: [[20, HOUR]],
+  /** Every message may reach the owner's inbox. */
+  feedback: [
+    [5, HOUR],
+    [15, DAY],
+  ],
   /** New posts, drafts included. */
   create: [[60, HOUR]],
   skill: [[20, DAY]],

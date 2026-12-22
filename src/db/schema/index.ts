@@ -7,3 +7,4 @@ export * from "./video";
 export * from "./storage";
 export * from "./tryrun";
 export * from "./ask";
+export * from "./feedback";
