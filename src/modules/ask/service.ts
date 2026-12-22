@@ -6,7 +6,7 @@ import { vnDayStart } from "../../shared/core";
 import { creditBalances, refundCredit, spendCredit, type JobResult } from "../credit";
 import { buildCards, cardColumns, publicCard, skillsByIds, type CardRow } from "../prompts";
 import { loadSettings } from "../settings";
-import { questionKey, retrieve, sha256, type Ranked } from "./retrieve";
+import { questionKey, retrieve, sha256, skillInUse, type Ranked } from "./retrieve";
 
 /**
  * "Ask the assistant" (concept A, chosen 2026-12-20): someone describes what they want to make,
@@ -411,6 +411,7 @@ export async function indexEmbeddings(deps: AppDeps, limit = 200): Promise<JobRe
     sql`select sk.id, sk.name, sk.kind::text as kind, sk.description, e.content_hash as hash
       from skills sk
       left join embeddings e on e.subject = 'skill' and e.subject_id = sk.id and e.model = ${model}
+      where ${skillInUse}
       order by e.content_hash is not null, sk.created_at desc
       limit ${limit * 2}`,
   );

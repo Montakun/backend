@@ -3,7 +3,7 @@ import { schema as s, type Db } from "../../db";
 import type { AppDeps } from "../../http/types";
 import { rewardVerifiedShare, type JobResult } from "../credit";
 import { logModerationAction } from "../moderation";
-import { LLM_INVALID, LLM_UNCHECKED } from "../prompts";
+import { LLM_INVALID, LLM_UNCHECKED, sharedSkill } from "../prompts";
 import { AiQuotaError, type VerifyResult } from "./ai";
 
 const HOUR = 3_600_000;
@@ -69,6 +69,7 @@ export async function recheckPrompts(deps: AppDeps): Promise<JobResult> {
         negativePrompt: p.negativePrompt,
         model: p.model,
         tags: tags.map((t) => t.name),
+        skill: await sharedSkill(deps, p.id, p.authorId),
       });
       failuresInARow = 0;
     } catch (err) {

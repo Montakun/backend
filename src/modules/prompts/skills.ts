@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { schema as s, type Db } from "../../db";
 import { decodeCursor, encodeCursor } from "../../http/helpers";
@@ -90,6 +90,87 @@ export async function createSkill(deps: AppDeps, db: Db, viewer: SessionUser, in
   return row!;
 }
 
+/** Largest workflow or skill file people can attach: exported workflows are far smaller. */
+const SKILL_FILE_MAX_BYTES = 2 * 1024 * 1024;
+/** Keys and tokens that exported workflows (n8n, Make) and pasted skills tend to carry along. */
+const SECRETS =
+  /\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{40,}|AKIA[0-9A-Z]{16}|AIza[\w-]{35}|xox[abprs]-[\w-]{20,}|hf_[A-Za-z0-9]{30,})|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
+
+async function readSkillFile(deps: AppDeps, key: string): Promise<string | null> {
+  try {
+    if (deps.storage.local) {
+      const bytes = await deps.storage.local.read(key);
+      return bytes && new TextDecoder().decode(bytes);
+    }
+    const res = await fetch(deps.storage.publicUrl(key), { signal: AbortSignal.timeout(20_000) });
+    return res.ok ? await res.text() : null;
+  } catch (err) {
+    console.error("skill file unreadable", key, err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+/**
+ * A skill or workflow someone shares goes straight into other people's tools, so its file must be
+ * one we can read (Markdown or JSON, not an archive) and carry no secret keys of its author.
+ * Returns the file's text for the LLM check.
+ */
+export async function checkSkillFile(
+  deps: AppDeps,
+  viewer: SessionUser,
+  input: NewSkill,
+  text: string,
+): Promise<string | undefined> {
+  const refuse = (reason: string, message: string): never => {
+    throw new ApiError(400, "BAD_REQUEST", message, { reason });
+  };
+  let file: string | undefined;
+  if (input.fileKey) {
+    const [u] = await deps.db.select().from(s.uploads).where(eq(s.uploads.key, input.fileKey));
+    if (!u || u.ownerId !== viewer.id || u.purpose !== "skill-file")
+      return refuse("file_unknown", "Unknown skill file");
+    if (u.mime !== "text/markdown" && u.mime !== "application/json")
+      return refuse("file_type", "Attach a .md or .json file");
+    if (u.size > SKILL_FILE_MAX_BYTES) return refuse("file_size", "The file is over 2 MB");
+    file = (await readSkillFile(deps, u.key)) ?? refuse("file_unknown", "The file did not arrive");
+    if (u.mime === "application/json")
+      try {
+        JSON.parse(file);
+      } catch {
+        refuse("file_json", "The file is not valid JSON");
+      }
+  }
+  if (SECRETS.test(text) || SECRETS.test(input.description) || (file && SECRETS.test(file)))
+    refuse("secret", "This contains a secret key. Remove it, then share again");
+  return file;
+}
+
+/** What the LLM should know about the workflow or file a prompt was shared with, if any. */
+export async function sharedSkill(deps: AppDeps, promptId: string, authorId: string) {
+  const [k] = await deps.db
+    .select()
+    .from(s.promptSkills)
+    .innerJoin(s.skills, eq(s.skills.id, s.promptSkills.skillId))
+    .where(
+      and(
+        eq(s.promptSkills.promptId, promptId),
+        eq(s.skills.createdBy, authorId),
+        sql`(${s.skills.kind} = 'workflow' or ${s.skills.fileKey} is not null)`,
+      ),
+    )
+    .orderBy(desc(s.skills.createdAt))
+    .limit(1);
+  if (!k) return undefined;
+  const file = k.skills.fileKey ? await readSkillFile(deps, k.skills.fileKey) : null;
+  return skillForCheck(k.skills.kind, k.skills.description, file ?? undefined);
+}
+
+export const skillForCheck = (kind: DbKind, description: string | null, file?: string) => ({
+  type: kind,
+  description: description ?? "",
+  ...(file ? { file } : {}),
+});
+
 /** Owner of a github.com URL, e.g. https://github.com/openclaw/x/blob/… → openclaw. */
 export function githubOwner(url: string | null | undefined) {
   const m = url?.match(/^https:\/\/github\.com\/([A-Za-z0-9-]{1,39})\/([\w.-]{1,100})(?:[/?#]|$)/);
@@ -113,6 +194,13 @@ function sourceOf(r: SkillRow): SkillSource | null {
     ...(r.sourceLicense ? { license: r.sourceLicense } : {}),
   };
 }
+
+/**
+ * A skill is public once a published prompt uses it. One that came with a draft, or with a prompt
+ * still waiting for review, stays out of the lists: nobody has checked it yet.
+ */
+export const isPublicSkill = sql`exists (select 1 from prompt_skills ps join prompts p on p.id = ps.prompt_id
+  where ps.skill_id = ${s.skills.id} and p.status = 'published' and p.deleted_at is null)`;
 
 const promptCount =
   sql<number>`(select count(*) from prompt_skills ps join prompts p on p.id = ps.prompt_id
@@ -207,7 +295,7 @@ export const skillsQuery = z.object({
 });
 
 export async function listSkills(deps: AppDeps, q: z.infer<typeof skillsQuery>, extra?: SQL) {
-  const conds: (SQL | undefined)[] = [extra];
+  const conds: (SQL | undefined)[] = [isPublicSkill, extra];
   if (q.type) conds.push(eq(s.skills.kind, skillTypeIn(q.type)));
   if (q.q) {
     const like = `%${foldDiacritics(q.q)
@@ -262,12 +350,21 @@ export async function listSkills(deps: AppDeps, q: z.infer<typeof skillsQuery>, 
   };
 }
 
-export async function skillBySlug(deps: AppDeps, slug: string) {
+export async function skillBySlug(deps: AppDeps, viewer: SessionUser | null, slug: string) {
   const [r] = (await deps.db
     .select(skillColumns)
     .from(s.skills)
     .leftJoin(s.profiles, eq(s.profiles.id, s.skills.createdBy))
-    .where(eq(s.skills.slug, slug))) as SkillRow[];
+    .where(
+      and(
+        eq(s.skills.slug, slug),
+        viewer?.role === "admin"
+          ? undefined
+          : viewer
+            ? or(isPublicSkill, eq(s.skills.createdBy, viewer.id))
+            : isPublicSkill,
+      ),
+    )) as SkillRow[];
   return r ? toSkill(deps, r, true) : null;
 }
 
@@ -291,7 +388,7 @@ export async function skillsByIds(deps: AppDeps, ids: string[]): Promise<Skill[]
     .select(skillColumns)
     .from(s.skills)
     .leftJoin(s.profiles, eq(s.profiles.id, s.skills.createdBy))
-    .where(inArray(s.skills.id, ids))) as SkillRow[];
+    .where(and(inArray(s.skills.id, ids), isPublicSkill))) as SkillRow[];
   const byId = new Map(rows.map((r) => [r.id, toSkill(deps, r, true)]));
   return ids.flatMap((id) => byId.get(id) ?? []);
 }

@@ -103,7 +103,7 @@ export const notifications = pgTable(
   (t) => [index("notifications_user_idx").on(t.userId, t.createdAt.desc())],
 );
 
-export const reportTarget = pgEnum("report_target", ["prompt", "comment", "user"]);
+export const reportTarget = pgEnum("report_target", ["prompt", "comment", "user", "article"]);
 export const reportReason = pgEnum("report_reason", [
   "nsfw",
   "deepfake",

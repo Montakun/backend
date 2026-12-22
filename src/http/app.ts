@@ -10,6 +10,7 @@ import { createAuthenticator } from "../auth";
 import { openDatabase, type Database } from "../db";
 import { backendEnv, type BackendEnv } from "../env";
 import { accountRoutes, devRoutes, loadSessionUser } from "../modules/accounts";
+import { adminArticleRoutes, articleRoutes } from "../modules/articles";
 import { askRoutes } from "../modules/ask";
 import { creditRoutes, cronRoutes } from "../modules/credit";
 import { adminFeedbackRoutes, feedbackRoutes } from "../modules/feedback";
@@ -350,6 +351,8 @@ export function createApi(options: ApiOptions = {}) {
     .route("/notifications", notificationRoutes)
     .route("/credit", creditRoutes)
     .route("/uploads", uploadRoutes)
+    .route("/articles", articleRoutes)
+    .route("/admin/articles", adminArticleRoutes)
     .route("/feedback", feedbackRoutes)
     .route("/admin/feedback", adminFeedbackRoutes)
     .route("/admin", adminRoutes)

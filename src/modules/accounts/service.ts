@@ -4,6 +4,7 @@ import type { AuthIdentity } from "../../auth";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import type { PromptLang } from "../../shared/core";
 import { creditBalances, revokePendingForUser } from "../credit";
+import { hideArticlesByAuthor } from "../articles";
 import { author, hideAllByAuthor } from "../prompts";
 import { unreadCount } from "../social";
 import { loadSettings } from "../settings";
@@ -172,6 +173,7 @@ export async function deleteMe(deps: AppDeps, user: SessionUser, confirmHandle: 
     const db = t as unknown as Db;
     await db.update(s.profiles).set({ status: "deleted" }).where(eq(s.profiles.id, user.id));
     await hideAllByAuthor(db, user.id);
+    await hideArticlesByAuthor(db, user.id);
     await revokePendingForUser(db, user.id);
   });
 }

@@ -70,3 +70,10 @@ jobs:
           curl -fsS --max-time 240 \
             -X POST -H "Authorization: Bearer $CRON_SECRET" "$BACKEND/api/internal/cron/recheck-prompts"
           echo
+      - name: Check blog posts the system LLM has not judged yet
+        # They wait for it: "valid" publishes them, "invalid" sends them to the admin.
+        continue-on-error: true
+        run: |
+          curl -fsS --max-time 240 \
+            -X POST -H "Authorization: Bearer $CRON_SECRET" "$BACKEND/api/internal/cron/recheck-articles"
+          echo

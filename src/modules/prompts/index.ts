@@ -31,7 +31,9 @@ export {
   type Detail,
 } from "./service";
 export {
+  isPublicSkill,
   listSkills,
+  sharedSkill,
   skillsByIds,
   skillsQuery,
   SKILL_TYPES,
