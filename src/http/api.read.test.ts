@@ -92,6 +92,10 @@ describe("feed", () => {
     expect(video.json.items.every((i) => i.kind === "video")).toBe(true);
     const flux = await t.get<Page>("/prompts?model=FLUX%201.1%20pro");
     expect(flux.json.items.map((i) => i.model)).toEqual(["flux 1.1 pro", "flux 1.1 pro"]);
+    const two = await t.get<Page>("/prompts?model=flux%201.1%20pro&model=Kling%202.5");
+    expect(new Set(two.json.items.map((i) => i.model))).toEqual(
+      new Set(["flux 1.1 pro", "kling 2.5"]),
+    );
     const vi = await t.get<Page>("/prompts?lang=vi&kind=agent");
     expect(vi.json.items.every((i) => i.lang === "vi" && i.kind === "agent")).toBe(true);
   });
@@ -111,6 +115,17 @@ describe("feed", () => {
     expect(await slugs("isometric")).toContain("tiny-saigon-alley-cafe-diorama-477"); // tag + prompt
     expect(await slugs("zzzzqqq")).toEqual([]);
     expect(await slugs("pho video")).toEqual([]); // AND of words, "video" is not indexed text
+  });
+
+  it("finds a prompt by its number and prompts by their author", async () => {
+    const serials = async (q: string) =>
+      (await t.get<Page>(`/prompts?q=${encodeURIComponent(q)}`)).json.items.map((i) => i.serial);
+    expect(await serials("#476")).toEqual([476]);
+    expect(await serials("476")).toContain(476);
+    expect(await serials("#999999")).toEqual([]);
+    expect((await t.get("/prompts?q=%23476&tab=mix")).json.items).toHaveLength(1);
+    const byAuthor = (await t.get<Page>("/prompts?q=bao%20ngoc")).json.items;
+    expect(byAuthor.map((i) => i.serial)).toContain(476);
   });
 
   it("ranks Top week by the sum of like weights this ISO week", async () => {

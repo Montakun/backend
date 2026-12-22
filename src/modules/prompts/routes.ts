@@ -43,7 +43,7 @@ import type { Db } from "../../db";
 export const promptRoutes = new Hono<AppEnv>()
   /** GET /api/prompts: feed tabs new | top-week | following, filters, search, cursor. */
   .get("/", async (c) => {
-    const q = query(c, feedQuerySchema);
+    const q = query(c, feedQuerySchema, ["model"]);
     const page = await feed(c.get("deps"), c.get("user"), q);
     cacheFor(c);
     return c.json(page);
