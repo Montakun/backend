@@ -52,7 +52,7 @@ export async function importAuthor(deps: AppDeps): Promise<{ id: string; handle:
     .set({
       handle,
       displayName: CURATOR_NAME,
-      bio: "Prompts collected from public posts. Each ticket links to its original author.",
+      bio: "Prompts collected from public posts. Each prompt links to its original author.",
     })
     .where(eq(s.profiles.id, id));
   const made = await find();
