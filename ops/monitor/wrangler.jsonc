@@ -16,5 +16,5 @@
   },
   "keep_vars": true,
   "send_email": [{ "name": "EMAIL" }],
-  "kv_namespaces": [{ "binding": "STATE", "id": "FILL_IN" }],
+  "kv_namespaces": [{ "binding": "STATE", "id": "703134c8fd7b40969f6af5fe7214fc43" }],
 }
