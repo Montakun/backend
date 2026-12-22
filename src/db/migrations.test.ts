@@ -34,6 +34,27 @@ describe("supabase migrations", () => {
     expect(rows).toEqual([{ handle: "minhthu" }]);
   });
 
+  it("gives browsers no direct access to data or functions", async () => {
+    const { rows } = await db.query<{ what: string }>(`
+      select table_name || ':' || privilege_type as what from information_schema.role_table_grants
+        where table_schema = 'public' and grantee in ('anon', 'authenticated')
+      union all
+      select table_name || '.' || column_name || ':' || privilege_type
+        from information_schema.role_column_grants
+        where table_schema = 'public' and grantee in ('anon', 'authenticated')
+      union all
+      select p.proname || '()' from pg_proc p, unnest(array['anon', 'authenticated']) r
+        where p.pronamespace = 'public'::regnamespace and has_function_privilege(r, p.oid, 'execute')`);
+    expect(rows).toEqual([]);
+
+    await db.exec("begin; set local role authenticated");
+    await expect(
+      db.exec(`insert into prompts (slug, author_id, kind, title, prompt_text, lang, model, status)
+        values ('spam', '${UID}', 'image', 'x', 'buy now', 'en', 'x', 'pending_review')`),
+    ).rejects.toThrow(/permission denied/);
+    await db.exec("rollback");
+  });
+
   it("indexes prompts without diacritics", async () => {
     const { rows } = await db.query(
       "select 1 from prompts where search_tsv @@ websearch_to_tsquery('simple', 'pho')",

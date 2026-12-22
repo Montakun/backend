@@ -22,6 +22,8 @@ export {
   findPrompt,
   findPublicPrompt,
   hideAllByAuthor,
+  LLM_INVALID,
+  LLM_UNCHECKED,
   myPrompts,
   myPromptsQuery,
   setPromptStatus,

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { rowsOf, schema as s, type Db } from "../../db";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { decodeCursor, encodeCursor } from "../../http/helpers";
+import { limitAction } from "../../http/limits";
 import {
   detectPromptLang,
   foldDiacritics,
@@ -575,6 +576,10 @@ async function moderate(
 // ---------------------------------------------------------------------------
 // System LLM check at publish time (PUBLISH_VERIFY): is this a real, reusable prompt?
 // ---------------------------------------------------------------------------
+/** Moderation flags of tickets the system LLM holds back. */
+export const LLM_INVALID = "llm:invalid";
+export const LLM_UNCHECKED = "llm:unchecked";
+
 type LlmCheck = {
   verdict: "valid" | "invalid" | "error";
   reasons: string[];
@@ -585,6 +590,7 @@ type LlmCheck = {
 /** The system LLM's verdict, or null when the check is off. A checker failure is "error". */
 async function llmCheck(
   deps: AppDeps,
+  viewer: SessionUser,
   input: {
     kind: PromptKind;
     lang: "en" | "vi";
@@ -596,6 +602,7 @@ async function llmCheck(
   },
 ): Promise<LlmCheck | null> {
   if (!deps.env.publishVerify) return null;
+  await limitAction(deps, viewer.id, "llm");
   const started = Date.now();
   try {
     const r = await deps.ai.verifier.verify(input);
@@ -606,19 +613,36 @@ async function llmCheck(
   }
 }
 
-/** Inside the publish transaction: an "invalid" verdict holds a ticket that would go live. */
-async function holdIfInvalid<S extends string>(
+/** Has this author had another ticket live? Then a checker failure does not hold the new one. */
+async function isKnownAuthor(db: Db, authorId: string, exceptId: string) {
+  const [p] = await db
+    .select({ id: s.prompts.id })
+    .from(s.prompts)
+    .where(and(eq(s.prompts.authorId, authorId), ne(s.prompts.id, exceptId), isPublic()))
+    .limit(1);
+  return !!p;
+}
+
+/**
+ * Inside the publish transaction: an "invalid" verdict holds a ticket that would go live. When the
+ * checker itself failed, a first-time author waits too (spam accounts are new accounts); the
+ * recheck-prompts job (tryrun/recheck.ts) asks again and publishes it, usually within the hour.
+ */
+async function holdUnlessChecked<S extends string>(
   db: Db,
+  authorId: string,
   id: string,
   status: S,
   check: LlmCheck | null,
 ): Promise<S | "pending_review"> {
-  if (check?.verdict !== "invalid" || status !== "published") return status;
+  if (!check || check.verdict === "valid" || status !== "published") return status;
+  const invalid = check.verdict === "invalid";
+  if (!invalid && (await isKnownAuthor(db, authorId, id))) return status;
   await db
     .update(s.prompts)
     .set({
       status: "pending_review",
-      moderationFlags: sql`coalesce(${s.prompts.moderationFlags}, '[]'::jsonb) || '["llm:invalid"]'::jsonb`,
+      moderationFlags: sql`coalesce(${s.prompts.moderationFlags}, '[]'::jsonb) || ${JSON.stringify([invalid ? LLM_INVALID : LLM_UNCHECKED])}::jsonb`,
     })
     .where(eq(s.prompts.id, id));
   await logModerationAction(db, {
@@ -626,7 +650,9 @@ async function holdIfInvalid<S extends string>(
     targetType: "prompt",
     targetId: id,
     action: "flag",
-    reason: "System LLM: not a valid prompt",
+    reason: invalid
+      ? "System LLM: not a valid prompt"
+      : "System LLM did not answer: waiting for another check",
     meta: { reasons: check.reasons, summary: check.summary },
   });
   return "pending_review" as const;
@@ -634,10 +660,11 @@ async function holdIfInvalid<S extends string>(
 
 /**
  * After the transaction: keeps the verdict (the author sees the reasons on the ticket, and a
- * later "verify" reuses it) and grants the share reward when it is valid and live.
+ * later "verify" reuses it) and grants the share reward when it is valid and live. A failure is kept
+ * too, so the recheck-prompts job finds it.
  */
 async function recordCheck(deps: AppDeps, authorId: string, id: string, check: LlmCheck | null) {
-  if (!check || check.verdict === "error") return;
+  if (!check) return;
   const [p] = await deps.db
     .select({ updatedAt: s.prompts.updatedAt })
     .from(s.prompts)
@@ -680,7 +707,7 @@ export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: Cr
   }
   // Outside the transaction: the LLM can take seconds.
   const check = input.publish
-    ? await llmCheck(deps, {
+    ? await llmCheck(deps, viewer, {
         kind: input.kind,
         lang: input.lang ?? detectPromptLang(promptText || input.title),
         title: input.title,
@@ -728,7 +755,13 @@ export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: Cr
     await setMedia(db, id, media);
     let status: "draft" | "published" | "pending_review" = "draft";
     if (input.publish)
-      status = await holdIfInvalid(db, id, await publishInTx(deps, db, id, now), check);
+      status = await holdUnlessChecked(
+        db,
+        viewer.id,
+        id,
+        await publishInTx(deps, db, id, now),
+        check,
+      );
     return { id, slug, serial, status };
   });
   await recordCheck(deps, viewer.id, created.id, check);
@@ -821,7 +854,7 @@ export async function updatePrompt(
     input.media !== undefined;
   const recheck = goingToPublish || (live && contentChanged);
   const check = recheck
-    ? await llmCheck(deps, {
+    ? await llmCheck(deps, viewer, {
         kind: input.kind ?? p.kind,
         lang: input.lang ?? p.lang,
         title: input.title ?? p.title,
@@ -867,7 +900,8 @@ export async function updatePrompt(
     if (input.tags) await setTags(db, id, input.tags);
     if (input.media) await setMedia(db, id, input.media);
     // Publishing a draft, or editing a live ticket, runs the automatic check again.
-    if (recheck) await holdIfInvalid(db, id, await publishInTx(deps, db, id, now), check);
+    if (recheck)
+      await holdUnlessChecked(db, viewer.id, id, await publishInTx(deps, db, id, now), check);
   });
   await recordCheck(deps, viewer.id, id, check);
   return (await detail(deps, viewer, { id }))!;
