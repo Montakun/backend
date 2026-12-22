@@ -26,11 +26,15 @@ import { githubOwner, SKILL_TYPES, skillTypeIn } from "../prompts/skills";
  * normalized prompt text (the same prompt reposted on another platform).
  */
 
-const CURATOR_NAME = "Montaku Curator";
+const CURATOR_NAME = "Montakun Curator";
+/** The curator handle before the product was renamed (an old IMPORT_AUTHOR_HANDLE may still name it). */
+const OLD_CURATOR_HANDLE = "montaku_curator";
+const NEW_CURATOR_HANDLE = "montakun_curator";
 
 /** The curator profile; created on first use. */
 export async function importAuthor(deps: AppDeps): Promise<{ id: string; handle: string }> {
-  const handle = deps.env.IMPORT_AUTHOR_HANDLE;
+  const configured = deps.env.IMPORT_AUTHOR_HANDLE;
+  const handle = configured === OLD_CURATOR_HANDLE ? NEW_CURATOR_HANDLE : configured;
   const find = async () =>
     (
       await deps.db
@@ -57,7 +61,7 @@ export async function importAuthor(deps: AppDeps): Promise<{ id: string; handle:
 }
 
 async function createAuthUser(deps: AppDeps, handle: string): Promise<string> {
-  const email = `${handle}@curator.montaku.invalid`;
+  const email = `${handle}@curator.montakun.invalid`;
   const meta = { full_name: CURATOR_NAME };
   const { env } = deps;
   if (deps.auth.mode === "supabase") {

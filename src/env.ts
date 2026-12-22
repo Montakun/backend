@@ -4,7 +4,7 @@ import { z } from "zod";
  * Backend environment, validated once. Secrets are read here and nowhere else
  * (ESLint blocks process.env.<SECRET> in every other file).
  */
-const DEV_SECRET = "montaku-dev-only-secret-do-not-use-in-production";
+const DEV_SECRET = "montakun-dev-only-secret-do-not-use-in-production";
 
 const optionalString = z
   .string()
@@ -22,6 +22,8 @@ const schema = z
     VERCEL_ENV: optionalString,
     /** Set to "1" by Vercel. */
     VERCEL: optionalString,
+    /** Set to "true" by Render on every instance. */
+    RENDER: optionalString,
     /** Set by Fly.io on every Machine: the app name. */
     FLY_APP_NAME: optionalString,
     /**
@@ -64,7 +66,7 @@ const schema = z
     /** Own chat model (OpenAI-compatible, base URL ending in /v1) for Try-it; Workers AI is the fallback. */
     CHAT_URL: optionalString,
     CHAT_API_KEY: optionalString,
-    CHAT_MODEL: z.string().default("montaku-chat-4b"),
+    CHAT_MODEL: z.string().default("montakun-chat-4b"),
     /** How long to wait for the own model before falling back (CPU answers take 20-60 s). */
     CHAT_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(110_000).default(75_000),
     /** Embedding model of the assistant's semantic search (Workers AI). */
@@ -72,7 +74,7 @@ const schema = z
     /** Site-wide cap of AI answers from the assistant per day (protects the free Neurons). */
     ASK_DAILY_ANSWERS: z.coerce.number().int().positive().default(400),
     /**
-     * NSFW check of uploaded images at publish time with Montaku's own ONNX classifier
+     * NSFW check of uploaded images at publish time with Montakun's own ONNX classifier
      * (models/moderation.int8.onnx). auto (default): on when deployed. A flagged prompt waits
      * in the review queue.
      */
@@ -102,7 +104,7 @@ const schema = z
     IMPORT_AUTHOR_HANDLE: z
       .string()
       .regex(/^[a-z0-9_]{3,30}$/)
-      .default("montaku_curator"),
+      .default("montakun_curator"),
     /**
      * Run the system LLM check when a user publishes (or edits a live) prompt; "invalid" goes to
      * the review queue with the reasons. auto (default): on when AI_PROVIDER=cloudflare.
@@ -113,6 +115,11 @@ const schema = z
       .enum(["0", "1"])
       .default("1")
       .transform((v) => v === "1"),
+    /** Sites whose pages may call this API from the browser (CORS), comma separated origins. */
+    CORS_ORIGINS: z
+      .string()
+      .default("https://montakun.com,https://www.montakun.com")
+      .transform((v) => v.split(",").flatMap((o) => o.trim().replace(/\/+$/, "") || [])),
     TURNSTILE_SECRET_KEY: optionalString,
     UPSTASH_REDIS_REST_URL: optionalString,
     UPSTASH_REDIS_REST_TOKEN: optionalString,
@@ -138,6 +145,12 @@ const schema = z
       ...env,
       deployed,
       onFly: !!env.FLY_APP_NAME,
+      /** Where this process runs; /api/health reports it so failover can be checked. */
+      host: env.FLY_APP_NAME
+        ? ("fly" as const)
+        : env.RENDER
+          ? ("render" as const)
+          : ("local" as const),
       publishVerify:
         env.PUBLISH_VERIFY === "1" ||
         (env.PUBLISH_VERIFY === "auto" && env.AI_PROVIDER === "cloudflare"),
@@ -193,7 +206,7 @@ export function backendEnv(source: Record<string, string | undefined> = process.
 }
 
 /**
- * Why the demo seed (test accounts @montaku.test, sample prompts, Credit rows) must not be written,
+ * Why the demo seed (test accounts @montakun.test, sample prompts, Credit rows) must not be written,
  * or null when it may. Production data starts clean: the seed is for local, test, CI and the Docker
  * demo only, and the Credit ledger refuses DELETE, so a seeded database cannot be cleaned later.
  */

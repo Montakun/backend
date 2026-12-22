@@ -18,7 +18,7 @@ import {
 import { profiles, teams } from "./accounts";
 import { deletedAt, id, timestamps } from "./_shared";
 
-/** Montaku Video tables (CSDL §3–§10). Created now so auth, storage and Credit stay shared. */
+/** Montakun Video tables (CSDL §3–§10). Created now so auth, storage and Credit stay shared. */
 export const aspect = pgEnum("aspect", ["16:9", "9:16"]);
 export const assetKind = pgEnum("asset_kind", ["video", "image", "audio"]);
 export const assetSource = pgEnum("asset_source", ["ai", "upload", "library"]);
@@ -34,7 +34,7 @@ export const projects = pgTable(
       .references(() => profiles.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     aspect: aspect("aspect").notNull().default("9:16"),
-    /** Timeline JSON: the source of truth (validated with @montaku/timeline, ≤ 5 MB). */
+    /** Timeline JSON: the source of truth (validated with @montakun/timeline, ≤ 5 MB). */
     timeline: jsonb("timeline").notNull(),
     schemaVersion: integer("schema_version").notNull().default(1),
     /** Optimistic lock for PUT /api/projects/:id. */

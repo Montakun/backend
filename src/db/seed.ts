@@ -85,7 +85,7 @@ export async function seedDatabase(db: Db, now = new Date()): Promise<boolean> {
     {
       id: seedUserId(90),
       handle: SEED_ADMIN_HANDLE,
-      displayName: "Montaku Admin",
+      displayName: "Montakun Admin",
       createdAt: ago(300 * DAY),
       verified: true,
       role: "admin",
@@ -106,7 +106,7 @@ export async function seedDatabase(db: Db, now = new Date()): Promise<boolean> {
   for (const u of users) {
     // auth.users first: the on_auth_user_created trigger makes the profile.
     await db.execute(sql`insert into auth.users (id, email, raw_user_meta_data, created_at)
-      values (${u.id}, ${`${u.handle}@montaku.test`},
+      values (${u.id}, ${`${u.handle}@montakun.test`},
               ${JSON.stringify({ full_name: u.displayName })}::jsonb, ${u.createdAt.toISOString()})
       on conflict (id) do nothing`);
     await db

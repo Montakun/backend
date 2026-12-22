@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-# Montaku backend: the same Hono app as on Vercel, run by the standalone Node server (dist/server.js).
-# Build:  docker build -t montaku-backend .
+# Montakun backend: the same Hono app as on Vercel, run by the standalone Node server (dist/server.js).
+# Build:  docker build -t montakun-backend .
 # Run:    docker compose up --build   (Postgres 17 + this image, see compose.yaml)
 
 # Debian slim, not Alpine: onnxruntime-node (the NSFW image model) ships glibc binaries only.
@@ -36,7 +36,7 @@ RUN rm -rf node_modules/.pnpm/onnxruntime-node@*/node_modules/onnxruntime-node/b
 
 # ---------- runtime ----------
 FROM ${NODE_IMAGE} AS runtime
-LABEL org.opencontainers.image.title="montaku-backend" \
+LABEL org.opencontainers.image.title="montakun-backend" \
       org.opencontainers.image.source="https://github.com/Montakun/backend" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 ENV NODE_ENV=production \

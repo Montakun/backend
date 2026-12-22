@@ -123,7 +123,7 @@ export function createSystemAi(env: AiEnv, fetcher: typeof fetch = fetch): Syste
     {
       url: env.CHAT_URL,
       apiKey: env.CHAT_API_KEY,
-      model: env.CHAT_MODEL ?? "montaku-chat-4b",
+      model: env.CHAT_MODEL ?? "montakun-chat-4b",
       timeoutMs: env.CHAT_TIMEOUT_MS ?? 75_000,
     },
     fetcher,

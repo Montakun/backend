@@ -222,9 +222,9 @@ describe("client IP", () => {
   }, 30_000);
 
   it("reads only Fly-Client-IP on Fly.io (X-Forwarded-For can be forged there)", async () => {
-    expect(backendEnv({ FLY_APP_NAME: "montaku-backend" }).trustProxy).toBe(true);
+    expect(backendEnv({ FLY_APP_NAME: "montakun-backend" }).trustProxy).toBe(true);
     const t = await createTestApi({
-      env: { RATE_LIMIT_PER_MINUTE: "1", FLY_APP_NAME: "montaku-backend" },
+      env: { RATE_LIMIT_PER_MINUTE: "1", FLY_APP_NAME: "montakun-backend" },
     });
     const flyCopy = (flyIp: string, forged: string) =>
       t.call("POST", "/prompts/00000000-0000-4000-8000-000000000476/copy", {

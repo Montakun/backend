@@ -1,0 +1,35 @@
+name: Render settings (production)
+
+# Copies the backend's settings from Fly.io (standby) to Render (primary) and deploys main there.
+# Run it once after creating the Render service, and again after changing a secret on Fly.io.
+# Needs in the production environment: secrets FLY_API_TOKEN and RENDER_API_KEY, variable FLY_APP.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-production
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Fly.io settings → Render, then deploy
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: production
+    env:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      RENDER_PUBLIC_URL: ${{ vars.RENDER_PUBLIC_URL || 'https://montakun-backend.onrender.com' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Copy the settings
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FLY_APP: ${{ vars.FLY_APP }}
+        run: scripts/render-env.sh
+      - name: Deploy and check /api/health
+        run: scripts/render-deploy.sh "$GITHUB_SHA"

@@ -1,6 +1,6 @@
-# Montaku backend
+# Montakun backend
 
-Một backend chung cho **Montaku Prompts** và **Montaku Video**. Đây là một modular monolith viết bằng TypeScript + [Hono](https://hono.dev), mọi endpoint nằm dưới `/api`, chạy production trên Fly.io (một máy luôn bật ở Singapore, xem `fly.toml`). Dữ liệu ở Supabase (Postgres + Auth + RLS), file ở Cloudflare R2. Khi phát triển thì không cần gì cả: Postgres chạy bằng PGlite ngay trong process.
+Một backend chung cho **Montakun Prompts** và **Montakun Video**. Đây là một modular monolith viết bằng TypeScript + [Hono](https://hono.dev), mọi endpoint nằm dưới `/api`, chạy production trên Render, với Fly.io làm máy dự phòng (xem [Deploy](#nhánh-cicd-và-deploy)). Dữ liệu ở Supabase (Postgres + Auth + RLS), file ở Cloudflare R2. Khi phát triển thì không cần gì cả: Postgres chạy bằng PGlite ngay trong process.
 
 Frontend gọi backend qua HTTP: [frontend-prompts](https://github.com/Montakun/frontend-prompts) và [frontend-video](https://github.com/Montakun/frontend-video) chuyển mọi `/api/*` sang đây.
 
@@ -19,7 +19,7 @@ pnpm dev
 Thử http://localhost:4000/api/health và http://localhost:4000/api/prompts. Mặc định:
 
 - **Database:** không đặt `DATABASE_URL` thì backend chạy **PGlite** (Postgres biên dịch sang WASM) ngay trong process, tự chạy `supabase/bootstrap.sql`, mọi migration và seed khi khởi động. Dữ liệu nằm trong bộ nhớ, khởi động lại là về seed gốc. Muốn giữ dữ liệu giữa các lần chạy thì đặt `PGLITE_DATA_DIR=./.pglite`.
-- **Đăng nhập:** `AUTH_MODE=dev`. Chọn người dùng seed bằng `POST /api/dev/sign-in { "handle": "minhthu" }` (cookie httpOnly `montaku_dev`), xem danh sách ở `GET /api/dev/users`. Có `admin` (quyền admin) và `moinhat` (tài khoản 2 ngày tuổi, like có trọng số 0).
+- **Đăng nhập:** `AUTH_MODE=dev`. Chọn người dùng seed bằng `POST /api/dev/sign-in { "handle": "minhthu" }` (cookie httpOnly `montakun_dev`), xem danh sách ở `GET /api/dev/users`. Có `admin` (quyền admin) và `moinhat` (tài khoản 2 ngày tuổi, like có trọng số 0).
 - **Upload:** không có `R2_*` thì file lưu vào `UPLOAD_DIR` (mặc định `./.uploads`), URL PUT ký HMAC, sống 10 phút, file phục vụ lại ở `/api/uploads/local/<key>`.
 
 Muốn đổi cấu hình thì chép `.env.example` thành `.env`.
@@ -53,7 +53,7 @@ CRON_SECRET=<giá trị CRON_SECRET trong compose.yaml> scripts/smoke.sh
 - `SESSION_SECRET` và `CRON_SECRET` trong compose là giá trị mẫu. Muốn đổi thì đặt trong shell hoặc file `.env` cạnh `compose.yaml` (đã nằm trong `.gitignore`).
 - Image chạy `NODE_ENV=production`, nên cookie đăng nhập có cờ `Secure`: trình duyệt chấp nhận trên `http://localhost`, nhưng mở bằng IP LAN qua http thì sẽ không đăng nhập được.
 - Xoá sạch dữ liệu: `docker compose down -v`.
-- Image dùng riêng: `docker build -t montaku-backend .`, rồi `docker run -p 4000:4000 -e DATABASE_URL=... -e DB_MIGRATE=1 ...`. Không đặt `DATABASE_URL` thì image chạy PGlite trong bộ nhớ. Bản phát hành có sẵn ở `ghcr.io/montakun/backend:<tag>` và `:latest`.
+- Image dùng riêng: `docker build -t montakun-backend .`, rồi `docker run -p 4000:4000 -e DATABASE_URL=... -e DB_MIGRATE=1 ...`. Không đặt `DATABASE_URL` thì image chạy PGlite trong bộ nhớ. Bản phát hành có sẵn ở `ghcr.io/montakun/backend:<tag>` và `:latest`.
 
 ## Lệnh
 
@@ -79,7 +79,7 @@ CRON_SECRET=<giá trị CRON_SECRET trong compose.yaml> scripts/smoke.sh
 - Schema nằm ở `src/db/schema` (Drizzle). Migration SQL ở `supabase/migrations`: file do `drizzle-kit` sinh và file viết tay (RLS, trigger, RPC). Bảng nào cũng bật RLS.
 - `supabase/bootstrap.sql` tạo những thứ Supabase có sẵn (`auth.users`, `auth.uid()`, role `anon`/`authenticated`/`service_role`, schema `extensions` + `unaccent`) để migration chạy được trên Postgres thường. Trên Supabase file này không làm gì.
 - Migration đã chạy được ghi vào `supabase_migrations.schema_migrations`, cùng bảng Supabase CLI dùng, nên chạy lại không sao.
-- **Seed chỉ là dữ liệu demo** (tài khoản `@montaku.test`, prompt mẫu, dòng Credit). Production bắt đầu trống: backend từ chối `SEED=1` khi `NODE_ENV=production` (trừ bản demo Docker có `ALLOW_DEV_AUTH=1`), và `pnpm db:seed` từ chối database trên Supabase (trừ khi đặt `ALLOW_DEMO_SEED=1` cho một project staging dùng rồi bỏ). Sổ Credit chặn DELETE, nên database đã seed thì không dọn sạch được.
+- **Seed chỉ là dữ liệu demo** (tài khoản `@montakun.test`, prompt mẫu, dòng Credit). Production bắt đầu trống: backend từ chối `SEED=1` khi `NODE_ENV=production` (trừ bản demo Docker có `ALLOW_DEV_AUTH=1`), và `pnpm db:seed` từ chối database trên Supabase (trừ khi đặt `ALLOW_DEMO_SEED=1` cho một project staging dùng rồi bỏ). Sổ Credit chặn DELETE, nên database đã seed thì không dọn sạch được.
 - Admin production: sau khi đăng nhập Google lần đầu, chạy trong Supabase SQL Editor `update public.profiles set role = 'admin' where email = '<gmail>';`.
 - Backend kết nối bằng chủ database nên tự kiểm tra quyền trong service; RLS là lớp bảo vệ thứ hai cho ai truy cập thẳng bằng Supabase client.
 
@@ -114,7 +114,7 @@ Mỗi phiếu nhập vào được LLM hệ thống (model verify) đọc trư�
 | `POST /api/internal/import/prompts`       | Tạo phiếu (tối đa 50/lần), qua kiểm duyệt tự động; `status: "pending_review"` để admin duyệt trước                                          |
 | `POST /api/internal/import/check-prompts` | Kiểm tra thử (tối đa 25/lần): LLM hệ thống chấm hợp lệ/không, prompt ảnh có `generate` thì tạo 1 ảnh bằng model "Chạy thử"; không lưu phiếu |
 
-- Mọi phiếu nhập đứng tên tài khoản `IMPORT_AUTHOR_HANDLE` (mặc định `montaku_curator`), license `custom`, và giữ nguồn gốc ở `source_platform`, `source_url`, `source_author`, `source_posted_at`. API chi tiết phiếu trả thêm `source` để trang hiển thị tác giả gốc.
+- Mọi phiếu nhập đứng tên tài khoản `IMPORT_AUTHOR_HANDLE` (mặc định `montakun_curator`), license `custom`, và giữ nguồn gốc ở `source_platform`, `source_url`, `source_author`, `source_posted_at`. API chi tiết phiếu trả thêm `source` để trang hiển thị tác giả gốc.
 - Tài khoản curator được tạo ở lần nhập đầu: trên Supabase qua admin API (cần `SUPABASE_SERVICE_ROLE_KEY`), local thì chèn thẳng `auth.users`.
 - Trùng lặp không phải lỗi: kết quả từng bài là `created`, `duplicate` (lý do `url` hoặc `content`) hoặc `error`.
 
@@ -129,8 +129,8 @@ Mỗi phiếu nhập vào được LLM hệ thống (model verify) đọc trư�
 - Có `TURNSTILE_SECRET_KEY` thì đăng phiếu, bình luận, báo cáo phải kèm `turnstileToken`.
 - Khi đăng, bộ lọc từ khoá (jailbreak, deepfake, NSFW) chuyển phiếu sang `pending_review`.
 - Khi đăng (hoặc sửa phiếu đang hiển thị), LLM hệ thống (`CF_LLM_MODEL`) đọc prompt xem có phải prompt thật, dùng lại được không. `invalid` thì phiếu vào hàng chờ duyệt (`moderation_flags` có `llm:invalid`), lý do lưu như một lần verify để tác giả xem; `valid` thì cũng lưu và tặng credit chia sẻ (như bấm verify). LLM lỗi hoặc hết quota thì phiếu vẫn đăng bình thường. Biến `PUBLISH_VERIFY` (`auto` mặc định = bật khi `AI_PROVIDER=cloudflare`, `0`, `1`).
-- Chạy thử dạng chat dùng model chat riêng của Montaku nếu có `CHAT_URL`: Qwen3-VL-4B fine-tune trên H100 (LoRA, dữ liệu sinh từ các prompt đã đăng), bản GGUF 4-bit chạy bằng llama.cpp `llama-server` (API kiểu OpenAI, nhận ảnh qua `--mmproj`) trên máy Oracle Cloud Always Free. Biến: `CHAT_URL` (kết thúc bằng `/v1`), `CHAT_API_KEY` (khớp `--api-key` của llama-server), `CHAT_MODEL`, `CHAT_TIMEOUT_MS` (mặc định 75000). Model riêng lỗi hoặc quá thời gian thì tự hỏi Workers AI (`CF_LLM_MODEL`).
-- Ảnh đính kèm (và ảnh poster của video) được quét NSFW lúc đăng, kể cả phiếu nhập từ pipeline, bằng model kiểm duyệt tự train của Montaku: CLIP ViT-B/16 fine-tune 4 lớp (safe, suggestive, explicit, violence), bản ONNX int8 trong `models/` (train trên H100, test accuracy 97,3%, bắt được 98,8% ảnh nhạy cảm, chặn nhầm 4% ảnh an toàn). Model chạy ngay trong backend trên CPU (onnxruntime-node, ~100 ms/ảnh, thêm ~200 MB RAM, nạp ở lần quét đầu). Tổng xác suất các lớp nhạy cảm ≥ ngưỡng thì phiếu vào hàng chờ duyệt (`pending_review`), lý do trong `moderation_flags`, ví dụ `nsfw_model:explicit:0.93`. Không đọc/giải mã được file thì cũng vào hàng chờ (`media_scan:*`). Biến: `MEDIA_SCAN` (`auto` mặc định = bật khi deploy, `off`, `onnx` = bật cả khi chạy local), `MEDIA_SCAN_THRESHOLD` (mặc định 0.5 theo `models/moderation.meta.json`), `MEDIA_SCAN_VIDEO` (`review` mặc định: video không có poster vào hàng chờ; `allow`: cho qua), `MEDIA_SCAN_MODEL_DIR` (mặc định `models`). Perceptual hash (chống đăng lại) sẽ là một `MediaScanner` khác.
+- Chạy thử dạng chat dùng model chat riêng của Montakun nếu có `CHAT_URL`: Qwen3-VL-4B fine-tune trên H100 (LoRA, dữ liệu sinh từ các prompt đã đăng), bản GGUF 4-bit chạy bằng llama.cpp `llama-server` (API kiểu OpenAI, nhận ảnh qua `--mmproj`) trên máy Oracle Cloud Always Free. Biến: `CHAT_URL` (kết thúc bằng `/v1`), `CHAT_API_KEY` (khớp `--api-key` của llama-server), `CHAT_MODEL`, `CHAT_TIMEOUT_MS` (mặc định 75000). Model riêng lỗi hoặc quá thời gian thì tự hỏi Workers AI (`CF_LLM_MODEL`).
+- Ảnh đính kèm (và ảnh poster của video) được quét NSFW lúc đăng, kể cả phiếu nhập từ pipeline, bằng model kiểm duyệt tự train của Montakun: CLIP ViT-B/16 fine-tune 4 lớp (safe, suggestive, explicit, violence), bản ONNX int8 trong `models/` (train trên H100, test accuracy 97,3%, bắt được 98,8% ảnh nhạy cảm, chặn nhầm 4% ảnh an toàn). Model chạy ngay trong backend trên CPU (onnxruntime-node, ~100 ms/ảnh, thêm ~200 MB RAM, nạp ở lần quét đầu). Tổng xác suất các lớp nhạy cảm ≥ ngưỡng thì phiếu vào hàng chờ duyệt (`pending_review`), lý do trong `moderation_flags`, ví dụ `nsfw_model:explicit:0.93`. Không đọc/giải mã được file thì cũng vào hàng chờ (`media_scan:*`). Biến: `MEDIA_SCAN` (`auto` mặc định = bật khi deploy, `off`, `onnx` = bật cả khi chạy local), `MEDIA_SCAN_THRESHOLD` (mặc định 0.5 theo `models/moderation.meta.json`), `MEDIA_SCAN_VIDEO` (`review` mặc định: video không có poster vào hàng chờ; `allow`: cho qua), `MEDIA_SCAN_MODEL_DIR` (mặc định `models`). Perceptual hash (chống đăng lại) sẽ là một `MediaScanner` khác.
 
 ## Cấu trúc
 
@@ -155,13 +155,14 @@ src/
   shared/             core (luật Credit, số phiếu, giờ VN…) và timeline: bản gốc, frontend chép lại
   test/               helper tạo PGlite + seed và API cho test
 scripts/
+  render-*.sh, fly-deploy.sh   deploy và chép biến môi trường
   smoke.sh            kiểm tra nhanh một backend đang chạy (Docker, CI)
 supabase/
   bootstrap.sql       phần Supabase có sẵn, cho Postgres thường
   migrations/         SQL: bảng (drizzle-kit) + RLS, trigger, RPC (viết tay)
 ```
 
-Mỗi module chỉ lộ ra qua `index.ts`, và ESLint chặn import thẳng vào bên trong module khác. Backend không import Next.js hay React. Hợp đồng API: `docs/requirements/api-contract.md` ở workspace Montaku.
+Mỗi module chỉ lộ ra qua `index.ts`, và ESLint chặn import thẳng vào bên trong module khác. Backend không import Next.js hay React. Hợp đồng API: `docs/requirements/api-contract.md` ở workspace Montakun.
 
 **Code dùng chung:** `src/shared/core` và `src/shared/timeline` là bản gốc. Frontend giữ bản chép trong `packages/core` và `packages/timeline`. Sửa ở đây trước, rồi chép sang frontend trong cùng đợt.
 
@@ -184,20 +185,16 @@ Mỗi module chỉ lộ ra qua `index.ts`, và ESLint chặn import thẳng vào
   - `Postgres integration`: Postgres 17 (service container), `node dist/cli.js seed` hai lần (migration + seed phải chạy lại được), chạy `dist/server.js` rồi `scripts/smoke.sh`.
   - `Docker image`: build image (cache GHA), `docker compose up --wait`, rồi `scripts/smoke.sh` trên compose.
   - `Secret scan (gitleaks)`, `Dependency audit`, và CodeQL (workflow riêng).
-- **Deploy production:** merge PR vào `main`, rồi gắn tag lên commit đó:
-  ```bash
-  git checkout main && git pull
-  ```
-  ```bash
-  git tag v0.1.0 && git push origin v0.1.0
-  ```
-  CI chạy lại các bước kiểm tra. Nếu tag không nằm trên `main` thì CI dừng, còn nếu qua hết thì CI đẩy image lên `ghcr.io/montakun/backend:<tag>` và `:latest` (job `Publish image (GHCR)`, job duy nhất có quyền `packages: write`), rồi job `Deploy to production (Fly.io)` chép image đó sang `registry.fly.io` và chạy `flyctl deploy` (`scripts/fly-deploy.sh`). Fly bật máy mới, chờ `/api/health` xanh rồi mới tắt máy cũ (bluegreen), sau đó CI kiểm tra `/api/health` trên URL công khai báo `postgres` + `supabase`.
-- **Cài đặt một lần cho deploy (Fly.io):**
-  1. Cài [flyctl](https://fly.io/docs/flyctl/install/), `fly auth signup` (thêm thẻ để có 5 USD usage miễn phí mỗi tháng), rồi trong repo này: `fly apps create montaku-backend` (đổi tên thì sửa `app` trong `fly.toml` và đặt variable `FLY_APP`).
-  2. Nhập secret của app, ví dụ `fly secrets set --stage DATABASE_URL=... NEXT_PUBLIC_SUPABASE_URL=... SUPABASE_JWT_SECRET=... SESSION_SECRET=... CRON_SECRET=... R2_ACCOUNT_ID=... R2_ACCESS_KEY_ID=... R2_SECRET_ACCESS_KEY=... R2_BUCKET=... R2_PUBLIC_BASE_URL=...` (các biến không bí mật như `NODE_ENV`, `AUTH_MODE`, `DB_MIGRATE` đã nằm trong `fly.toml`). `DATABASE_URL` dùng Supabase session pooler (cổng 5432); Fly có IPv6 nên kết nối thẳng cũng được. Chạy thử ảnh và verify prompt dùng Cloudflare Workers AI qua HTTP, không cần deploy model: thêm `AI_PROVIDER=cloudflare CF_ACCOUNT_ID=... CF_AI_TOKEN=...` (token có quyền Workers AI) vào cùng lệnh `fly secrets set`.
-  3. Tạo deploy token: `fly tokens create deploy -a montaku-backend -x 999999h`. Trong GitHub → Settings → Environments → `production`: secret `FLY_API_TOKEN`, `CRON_SECRET`; variable `BACKEND_PUBLIC_URL` (vd. `https://montaku-backend.fly.dev` hoặc `https://api.<domain>` sau khi `fly certs add api.<domain>`) và `FLY_APP` nếu đổi tên app.
-  4. Gắn tag `v*` đầu tiên như trên. Máy `shared-cpu-1x` 512MB ở `sin`, không bao giờ ngủ (`auto_stop_machines = "off"`, `min_machines_running = 1`).
-- **Rollback:** Actions → `Rollback (Fly.io)` → Run workflow, nhập tag cũ (vd. `v0.1.0`). Migration không bị đảo ngược. Cách nhanh hơn khi đang có sự cố: `fly releases -a montaku-backend` rồi `fly deploy --image registry.fly.io/montaku-backend:<tag cũ>`.
-- **Cron production:** workflow `Cron (production)` gọi `POST /api/internal/cron/all` mỗi giờ (phút 17).
-- **IP người dùng:** trên Fly (`FLY_APP_NAME` có sẵn trong máy) backend chỉ đọc `Fly-Client-IP`, vì `X-Forwarded-For` có thể bị giả.
+- **Deploy production:** merge PR vào `main`, rồi gắn tag `v*` lên commit đó. CI chạy lại các bước kiểm tra, đẩy image lên `ghcr.io/montakun/backend:<tag>`, rồi chạy song song hai job:
+  - `Deploy to production (Render)` (`scripts/render-deploy.sh`): Render build `Dockerfile` của đúng commit đó. Bản mới không qua health check thì bản cũ chạy tiếp.
+  - `Deploy to standby (Fly.io)` (`scripts/fly-deploy.sh`): Fly chạy image vừa đẩy.
+- **Render (chính)**: web service `montakun-backend`, gói free, Singapore, tự deploy tắt. Gói free ngủ sau 15 phút không có request và có 750 giờ mỗi tháng cho cả workspace, vừa đủ cho một service chạy liên tục.
+- **Fly.io (dự phòng)**: tắt khi không có request, tự bật khi có request đầu tiên. Hai bên dùng chung database và R2 nên chuyển qua lại không mất dữ liệu.
+- **Tự chuyển backend** nằm ở frontend-prompts (`src/lib/backend-pool.ts`): Render không trả lời thì các request sau đi sang Fly.io, Render sống lại thì tự quay về.
+- **Giám sát**: `ops/monitor` là một Cloudflare Worker chạy mỗi 10 phút. Nó giữ Render thức và gửi email khi Render, website hoặc database lỗi, khi có từ 5 lỗi 500 trong 10 phút, và khi mọi thứ chạy lại.
+- **Cài đặt một lần:** GitHub → Settings → Environments → `production` cần secret `RENDER_API_KEY`, `FLY_API_TOKEN`, `CRON_SECRET` và variable `FLY_APP` (thêm `RENDER_PUBLIC_URL` nếu URL khác `https://montakun-backend.onrender.com`). Secret của app đặt một chỗ là Fly.io (`fly secrets set`), rồi chạy workflow `Render settings (production)` để chép sang Render. Thêm biến mới thì thêm tên vào `scripts/render-env.sh`.
+- **Rollback:** Actions → `Rollback` → nhập tag cũ. Migration không bị đảo ngược.
+- **Cron production:** workflow `Cron (production)` gọi `POST /api/internal/cron/all`, vào Render hoặc Fly.io nếu Render không trả lời. GitHub thường chạy lịch này trễ vài giờ; các job chạy lại bao nhiêu lần cũng không sao.
+- **CORS:** `CORS_ORIGINS` (mặc định `https://montakun.com,https://www.montakun.com`). Website gọi `/api` trên chính domain của nó nên bình thường không cần CORS.
+- **IP người dùng:** trên Fly backend chỉ đọc `Fly-Client-IP`; trên Render đọc hop đầu của `X-Forwarded-For` (`TRUST_PROXY=1`), do Vercel ghi.
 - Entry `src/index.ts` + `vercel.json` vẫn giữ để có thể chạy backend trên Vercel Functions nếu cần, nhưng CI không còn deploy lên Vercel.

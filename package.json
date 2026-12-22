@@ -1,9 +1,9 @@
 {
-  "name": "@montaku/backend",
+  "name": "@montakun/backend",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Montaku backend: one modular monolith (Hono) serving Montaku Prompts and Montaku Video under /api.",
+  "description": "Montakun backend: one modular monolith (Hono) serving Montakun Prompts and Montakun Video under /api.",
   "scripts": {
     "dev": "tsx watch src/standalone.ts",
     "start": "tsx src/standalone.ts",

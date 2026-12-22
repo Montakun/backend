@@ -5,7 +5,7 @@ import { sessionSecret, type BackendEnv } from "../env";
 
 /**
  * Who is calling (ADR 0003 §3). Two modes:
- * - dev: httpOnly cookie `montaku_dev` (signed user id) set by POST /api/dev/sign-in;
+ * - dev: httpOnly cookie `montakun_dev` (signed user id) set by POST /api/dev/sign-in;
  * - supabase: the Supabase session cookie forwarded by the frontend, or a Bearer token,
  *   verified with SUPABASE_JWT_SECRET (HS256) or the project JWKS.
  */
@@ -26,7 +26,7 @@ export interface Authenticator {
   signOut(c: Context): void;
 }
 
-export const DEV_COOKIE = "montaku_dev";
+export const DEV_COOKIE = "montakun_dev";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function createAuthenticator(env: BackendEnv): Authenticator {

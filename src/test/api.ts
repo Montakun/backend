@@ -18,7 +18,7 @@ export async function createTestApi(
   let clock = TEST_NOW.getTime();
   const env = backendEnv({
     NODE_ENV: "test",
-    UPLOAD_DIR: mkdtempSync(join(tmpdir(), "montaku-uploads-")),
+    UPLOAD_DIR: mkdtempSync(join(tmpdir(), "montakun-uploads-")),
     ...opts.env,
   });
   const app = createApi({ now: () => new Date(clock), ...opts, env, database });

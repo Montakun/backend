@@ -1,7 +1,7 @@
 import type { MediaScanner, ScannedMedia } from "./checker";
 
 /**
- * NSFW check of uploaded images (and video posters) at publish time, with Montaku's own image
+ * NSFW check of uploaded images (and video posters) at publish time, with Montakun's own image
  * classifier: CLIP ViT-B/16 fine-tuned on 4 classes (safe, suggestive, explicit, violence),
  * exported to ONNX int8 (models/moderation.int8.onnx, trained on an H100, test accuracy 97.3%,
  * sensitive recall 98.8%). It runs in the backend process on the CPU, about 80 ms an image.

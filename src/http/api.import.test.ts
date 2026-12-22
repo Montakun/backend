@@ -109,7 +109,7 @@ describe("content import", () => {
 
     const d = await t.get(`/prompts/${r.slug}`);
     expect(d.status).toBe(200);
-    expect(d.json.author.handle).toBe("montaku_curator");
+    expect(d.json.author.handle).toBe("montakun_curator");
     expect(d.json.license).toBe("custom");
     expect(d.json.source).toEqual({
       platform: "reddit",

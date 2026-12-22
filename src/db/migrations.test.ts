@@ -91,7 +91,7 @@ describe("supabase migrations", () => {
 
 describe("migration runner", () => {
   it("commits a migration and its record together: a failing file leaves nothing behind", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "montaku-migrations-"));
+    const dir = mkdtempSync(join(tmpdir(), "montakun-migrations-"));
     mkdirSync(join(dir, "migrations"));
     copyFileSync(join(supabaseDir(), "bootstrap.sql"), join(dir, "bootstrap.sql"));
     writeFileSync(join(dir, "migrations", "20990101000000_ok.sql"), "create table ok_t (id int);");

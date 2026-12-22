@@ -1,0 +1,20 @@
+{
+  // Deployed on Phúc's Cloudflare account. `pnpm dlx wrangler deploy` in this folder, or the dashboard editor.
+  "name": "montakun-monitor",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "triggers": { "crons": ["*/10 * * * *"] },
+  "observability": { "enabled": true },
+  "vars": {
+    "RENDER_URL": "https://montakun-backend.onrender.com",
+    "FLY_URL": "https://backend-thni4q.fly.dev",
+    "SITE_URL": "https://montakun.com",
+    "ALERT_FROM": "alerts@montakun.com",
+    // The recipient is a dashboard variable, so the address is not published in this public repo.
+    // ALERT_TO: a verified destination address in Cloudflare Email Routing.
+  },
+  "keep_vars": true,
+  "send_email": [{ "name": "EMAIL" }],
+  "kv_namespaces": [{ "binding": "STATE", "id": "FILL_IN" }],
+}

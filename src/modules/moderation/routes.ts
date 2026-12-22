@@ -12,6 +12,7 @@ import {
 } from "../../http/helpers";
 import type { AppEnv } from "../../http/types";
 import { loadSettings, settingsPatchSchema } from "../settings";
+import { overview } from "./overview";
 import {
   adminRevoke,
   auditLog,
@@ -79,12 +80,14 @@ export const adminRoutes = new Hono<AppEnv>()
     );
     return c.json(await adminRevoke(c.get("deps"), requireAdmin(c), input));
   })
+  /** GET /api/admin/overview: users, prompts by kind and status, activity of the last 14 days. */
+  .get("/overview", async (c) => c.json(await overview(c.get("deps"))))
   .get("/audit", async (c) => {
     const q = query(c, z.object({ format: z.enum(["json", "csv"]).default("json"), ...pageQuery }));
     if (q.format === "csv") {
       const { items } = await auditLog(c.get("deps"), null);
       c.header("Content-Type", "text/csv; charset=utf-8");
-      c.header("Content-Disposition", 'attachment; filename="montaku-moderation-audit.csv"');
+      c.header("Content-Disposition", 'attachment; filename="montakun-moderation-audit.csv"');
       return c.body(toCsv(items));
     }
     return c.json(await auditLog(c.get("deps"), q));
