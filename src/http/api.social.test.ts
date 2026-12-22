@@ -216,7 +216,7 @@ describe("my account", () => {
     ).toBe(400);
     const r = await t.call("DELETE", "/me", { as: "minhthu", body: { confirmHandle: "minhthu" } });
     expect(r.status).toBe(204);
-    expect(r.headers.get("set-cookie")).toContain("montaku_dev=;");
+    expect(r.headers.get("set-cookie")).toContain("montakun_dev=;");
     expect((await t.get("/me", "minhthu")).json).toEqual({ viewer: null });
     expect((await t.get("/users/minhthu")).status).toBe(404);
     expect((await t.get("/prompts/drone-over-the-mu-cang-chai-terraces-at-dawn-482")).status).toBe(
@@ -245,7 +245,7 @@ describe("dev sign-in", () => {
       body: JSON.stringify({ handle: "admin" }),
     });
     const cookie = r.headers.get("set-cookie")!;
-    expect(cookie).toMatch(/^montaku_dev=/);
+    expect(cookie).toMatch(/^montakun_dev=/);
     expect(cookie).toContain("HttpOnly");
     expect(cookie).toContain("SameSite=Lax");
     expect(((await r.json()) as { viewer: { role: string } }).viewer.role).toBe("admin");
@@ -254,7 +254,7 @@ describe("dev sign-in", () => {
     expect(out.status).toBe(204);
     // A forged (unsigned) cookie is ignored.
     const forged = await t.app.request("/api/me", {
-      headers: { cookie: "montaku_dev=00000000-0000-4000-a000-000000000090" },
+      headers: { cookie: "montakun_dev=00000000-0000-4000-a000-000000000090" },
     });
     expect(await forged.json()).toEqual({ viewer: null });
   });

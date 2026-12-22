@@ -4,7 +4,9 @@ name: Cron (production)
 # then embeds new prompts and skills for the assistant's semantic search.
 # Each run is idempotent, so a late or doubled run is harmless. Also keeps the Supabase Free
 # project active (it pauses after 7 days without database activity).
-# Needs: variable BACKEND_PUBLIC_URL and secret CRON_SECRET in the production environment.
+# Goes to Render, or to Fly.io when Render does not answer. Needs: secret CRON_SECRET and variable
+# FLY_APP in the production environment. The 10-minute keep-awake ping and the e-mail alerts are
+# not here (GitHub delays schedules by hours): see ops/monitor.
 on:
   schedule:
     - cron: "17 * * * *"
@@ -21,30 +23,35 @@ jobs:
   cron:
     name: POST /api/internal/cron/all
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment: production
+    env:
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
     steps:
-      - name: Call the cron endpoint
+      - name: Pick the backend that answers
         env:
-          BACKEND_PUBLIC_URL: ${{ vars.BACKEND_PUBLIC_URL }}
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          RENDER_PUBLIC_URL: ${{ vars.RENDER_PUBLIC_URL || 'https://montakun-backend.onrender.com' }}
+          FLY_APP: ${{ vars.FLY_APP }}
         run: |
-          if [ -z "$BACKEND_PUBLIC_URL" ] || [ -z "$CRON_SECRET" ]; then
-            echo "::error::Set variable BACKEND_PUBLIC_URL and secret CRON_SECRET in the production environment."
-            exit 1
-          fi
+          [ -n "$CRON_SECRET" ] || { echo "::error::Set secret CRON_SECRET in the production environment."; exit 1; }
+          for url in "$RENDER_PUBLIC_URL" "https://$FLY_APP.fly.dev"; do
+            if curl -fsS --retry 3 --retry-delay 10 --retry-all-errors --max-time 90 "$url/api/health?deep=1"; then
+              echo "BACKEND=$url" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "::warning::$url does not answer"
+          done
+          echo "::error::No backend answers"
+          exit 1
+      - name: Call the cron endpoint
+        run: |
           curl -fsS --retry 3 --retry-delay 15 --retry-all-errors --max-time 120 \
-            -X POST -H "Authorization: Bearer $CRON_SECRET" \
-            "$BACKEND_PUBLIC_URL/api/internal/cron/all"
+            -X POST -H "Authorization: Bearer $CRON_SECRET" "$BACKEND/api/internal/cron/all"
           echo
       - name: Embed new prompts and skills for the assistant
         # Separate call: a slow or failed embedding run never holds up the Credit jobs.
         continue-on-error: true
-        env:
-          BACKEND_PUBLIC_URL: ${{ vars.BACKEND_PUBLIC_URL }}
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           curl -fsS --retry 2 --retry-delay 15 --max-time 110 \
-            -X POST -H "Authorization: Bearer $CRON_SECRET" \
-            "$BACKEND_PUBLIC_URL/api/internal/cron/embed"
+            -X POST -H "Authorization: Bearer $CRON_SECRET" "$BACKEND/api/internal/cron/embed"
           echo

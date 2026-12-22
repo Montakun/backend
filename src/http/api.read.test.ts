@@ -23,6 +23,9 @@ describe("health and errors", () => {
     const r = await t.get("/health");
     expect(r.json).toEqual({
       ok: true,
+      host: "local",
+      startedAt: expect.any(String),
+      errors10m: 0,
       db: "pglite",
       auth: "dev",
       storage: "local",

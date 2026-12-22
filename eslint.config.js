@@ -1,4 +1,4 @@
-// ESLint flat config for the Montaku backend.
+// ESLint flat config for the Montakun backend.
 import js from "@eslint/js";
 import prettier from "eslint-config-prettier";
 import globals from "globals";

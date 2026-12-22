@@ -78,7 +78,7 @@ export const prompts = pgTable(
     remixCount: integer("remix_count").notNull().default(0),
     /**
      * Where an imported prompt came from (data pipeline, Montakun/crawl-tools). Null for prompts
-     * posted on Montaku. source_url is unique so a post is never imported twice.
+     * posted on Montakun. source_url is unique so a post is never imported twice.
      */
     sourcePlatform: text("source_platform"),
     sourceUrl: text("source_url"),

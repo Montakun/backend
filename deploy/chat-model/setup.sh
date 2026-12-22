@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Sets up Montaku's own Try-it chat model on an Ubuntu 22.04/24.04 ARM VM
+# Sets up Montakun's own Try-it chat model on an Ubuntu 22.04/24.04 ARM VM
 # (Oracle Cloud Always Free, VM.Standard.A1.Flex 4 OCPU / 24 GB).
 #
-#   sudo CHAT_API_KEY=... bash setup.sh /path/to/montaku-chat-4b-q4_k_m.gguf /path/to/mmproj.gguf
+#   sudo CHAT_API_KEY=... bash setup.sh /path/to/montakun-chat-4b-q4_k_m.gguf /path/to/mmproj.gguf
 #
-# Result: llama.cpp llama-server on 127.0.0.1:8080 (systemd: montaku-chat), behind Caddy with
+# Result: llama.cpp llama-server on 127.0.0.1:8080 (systemd: montakun-chat), behind Caddy with
 # automatic HTTPS at https://<public-ip-with-dashes>.sslip.io. The backend then needs
 #   CHAT_URL=https://<host>/v1  CHAT_API_KEY=<same key>
 set -euo pipefail
@@ -20,31 +20,31 @@ apt-get install -y build-essential cmake git libcurl4-openssl-dev curl debian-ke
   debian-archive-keyring apt-transport-https
 
 # --- llama.cpp ---------------------------------------------------------------
-id montaku >/dev/null 2>&1 || useradd --system --create-home --home-dir /opt/montaku montaku
-install -d -o montaku /opt/montaku/models
-if [ ! -d /opt/montaku/llama.cpp ]; then
-  git clone --depth 1 https://github.com/ggml-org/llama.cpp /opt/montaku/llama.cpp
+id montakun >/dev/null 2>&1 || useradd --system --create-home --home-dir /opt/montakun montakun
+install -d -o montakun /opt/montakun/models
+if [ ! -d /opt/montakun/llama.cpp ]; then
+  git clone --depth 1 https://github.com/ggml-org/llama.cpp /opt/montakun/llama.cpp
 fi
-cmake -S /opt/montaku/llama.cpp -B /opt/montaku/llama.cpp/build \
+cmake -S /opt/montakun/llama.cpp -B /opt/montakun/llama.cpp/build \
   -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DLLAMA_CURL=OFF
-cmake --build /opt/montaku/llama.cpp/build --target llama-server -j "$(nproc)"
-install -o montaku -m 0644 "$MODEL_SRC" /opt/montaku/models/model.gguf
-install -o montaku -m 0644 "$MMPROJ_SRC" /opt/montaku/models/mmproj.gguf
+cmake --build /opt/montakun/llama.cpp/build --target llama-server -j "$(nproc)"
+install -o montakun -m 0644 "$MODEL_SRC" /opt/montakun/models/model.gguf
+install -o montakun -m 0644 "$MMPROJ_SRC" /opt/montakun/models/mmproj.gguf
 
-install -m 0600 /dev/null /etc/montaku-chat.env
-echo "CHAT_API_KEY=$CHAT_API_KEY" > /etc/montaku-chat.env
+install -m 0600 /dev/null /etc/montakun-chat.env
+echo "CHAT_API_KEY=$CHAT_API_KEY" > /etc/montakun-chat.env
 
-cat > /etc/systemd/system/montaku-chat.service <<UNIT
+cat > /etc/systemd/system/montakun-chat.service <<UNIT
 [Unit]
-Description=Montaku Try-it chat model (llama.cpp)
+Description=Montakun Try-it chat model (llama.cpp)
 After=network-online.target
 
 [Service]
-User=montaku
-EnvironmentFile=/etc/montaku-chat.env
-ExecStart=/opt/montaku/llama.cpp/build/bin/llama-server \\
-  -m /opt/montaku/models/model.gguf --mmproj /opt/montaku/models/mmproj.gguf \\
-  --alias montaku-chat-4b --jinja -c $CTX -t $THREADS --parallel 1 \\
+User=montakun
+EnvironmentFile=/etc/montakun-chat.env
+ExecStart=/opt/montakun/llama.cpp/build/bin/llama-server \\
+  -m /opt/montakun/models/model.gguf --mmproj /opt/montakun/models/mmproj.gguf \\
+  --alias montakun-chat-4b --jinja -c $CTX -t $THREADS --parallel 1 \\
   --host 127.0.0.1 --port 8080 --api-key \${CHAT_API_KEY} --no-webui
 Restart=always
 RestartSec=5
@@ -82,7 +82,7 @@ done
 command -v netfilter-persistent >/dev/null && netfilter-persistent save || true
 
 systemctl daemon-reload
-systemctl enable --now montaku-chat
+systemctl enable --now montakun-chat
 systemctl restart caddy
 
 echo

@@ -186,7 +186,7 @@ You cannot edit their photo: describe what matters in it (face, pose, clothes, l
       : p.kind === "video"
         ? `You cannot make videos here. Help the visitor adapt and improve the video prompt, describe the frames they send (in order, from one clip) and suggest camera, motion and settings. "image_prompt" is always null.`
         : `Act as the target model would: treat the shared prompt as your task and the visitor's messages as its input. "image_prompt" is always null.`;
-  return `You are the try-it assistant of Montaku, a website where people share AI prompts with their results.
+  return `You are the try-it assistant of Montakun, a website where people share AI prompts with their results.
 A visitor is trying this shared prompt (kind: ${p.kind}; made for: ${p.model}; title: ${p.title.slice(0, 200)}):
 <<<
 ${p.promptText.slice(0, 6000)}

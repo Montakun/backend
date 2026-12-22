@@ -1,7 +1,7 @@
-name: Rollback (Fly.io)
+name: Rollback
 
-# Put an earlier release back on production: Fly.io runs ghcr.io/montakun/backend:<tag> again.
-# Actions → Rollback (Fly.io) → Run workflow → tag (e.g. v0.1.0). Only the image changes: database
+# Put an earlier release back on production: Render builds the tagged commit again and Fly.io runs
+# ghcr.io/montakun/backend:<tag>. Actions → Rollback → Run workflow → tag (e.g. v0.1.0). Only the image changes: database
 # migrations are not undone, so roll back only to a release whose code works with the current schema.
 on:
   workflow_dispatch:
@@ -19,13 +19,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  render:
+    name: Deploy ${{ inputs.tag }} to production (Render)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy the commit of the tag and check /api/health
+        env:
+          TAG: ${{ inputs.tag }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_PUBLIC_URL: ${{ vars.RENDER_PUBLIC_URL || 'https://montakun-backend.onrender.com' }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then echo "::error::Not a release tag: $TAG"; exit 1; fi
+          sha="$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | tail -1 | cut -f1)"
+          [ -n "$sha" ] || { echo "::error::Tag $TAG does not exist"; exit 1; }
+          scripts/render-deploy.sh "$sha"
+
   rollback:
-    name: Deploy ${{ inputs.tag }} to production (Fly.io)
+    name: Deploy ${{ inputs.tag }} to standby (Fly.io)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment:
       name: production
-      url: ${{ vars.BACKEND_PUBLIC_URL }}
+      url: https://${{ vars.FLY_APP }}.fly.dev
     steps:
       - uses: actions/checkout@v4
       - name: The tag is a release tag
@@ -47,5 +65,4 @@ jobs:
           TAG: ${{ inputs.tag }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           FLY_APP: ${{ vars.FLY_APP }}
-          BACKEND_PUBLIC_URL: ${{ vars.BACKEND_PUBLIC_URL }}
         run: scripts/fly-deploy.sh "$TAG"

@@ -32,13 +32,14 @@ import {
   type CardWithStatus,
   type Media,
 } from "./cards";
+import { mixFeed } from "./mix";
 import { createSkill, skillTypeOut, newSkillSchema, type SkillChip } from "./skills";
 
 // ---------------------------------------------------------------------------
 // Feed
 // ---------------------------------------------------------------------------
 export const feedQuerySchema = z.object({
-  tab: z.enum(["new", "top-week", "following"]).default("new"),
+  tab: z.enum(["new", "mix", "top-week", "following"]).default("new"),
   kind: promptKindSchema.optional(),
   model: z.string().trim().min(1).max(80).optional(),
   lang: promptLangSchema.optional(),
@@ -65,8 +66,8 @@ const weekScore = (since: Date) =>
     where l.prompt_id = ${s.prompts.id} and l.weight is not null
       and l.created_at >= ${since.toISOString()}::timestamptz), 0)::text`;
 
-export async function feed(deps: AppDeps, viewer: SessionUser | null, q: FeedQuery) {
-  const { db } = deps;
+/** Public prompts matching the feed filters (kind, language, model, search box). */
+export function filterConds(q: FeedQuery): SQL[] {
   const conds: SQL[] = [isPublic()];
   if (q.kind) conds.push(eq(s.prompts.kind, q.kind));
   if (q.lang) conds.push(eq(s.prompts.lang, q.lang));
@@ -75,6 +76,13 @@ export async function feed(deps: AppDeps, viewer: SessionUser | null, q: FeedQue
     const ts = toTsQuery(q.q);
     if (ts) conds.push(sql`${s.prompts.searchTsv} @@ to_tsquery('simple', ${ts})`);
   }
+  return conds;
+}
+
+export async function feed(deps: AppDeps, viewer: SessionUser | null, q: FeedQuery) {
+  if (q.tab === "mix") return mixFeed(deps, viewer, q);
+  const { db } = deps;
+  const conds = filterConds(q);
   if (q.tab === "following") {
     if (!viewer) throw new ApiError(401, "UNAUTHENTICATED", "Sign in to see who you follow");
     conds.push(

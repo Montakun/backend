@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import pkg from "../../package.json" with { type: "json" };
 import { createAuthenticator } from "../auth";
@@ -41,6 +43,7 @@ import {
 import { uploadRoutes } from "../modules/uploads";
 import { createStorage, type Storage } from "../storage";
 import { clientIp } from "./helpers";
+import { errorWindow } from "./error-window";
 import { describeError } from "./log";
 import { memoryRateLimiter, upstashRateLimiter, type RateLimiter } from "./rate-limit";
 import { turnstileVerifier, type TurnstileVerifier } from "./turnstile";
@@ -68,7 +71,7 @@ function sqlState(err: unknown): string | undefined {
 }
 
 /**
- * The NSFW scan of uploaded images with Montaku's ONNX classifier (MEDIA_SCAN; auto = on when
+ * The NSFW scan of uploaded images with Montakun's ONNX classifier (MEDIA_SCAN; auto = on when
  * deployed and the model file is there). Files are read back from local storage or the public R2 URL.
  */
 /** The NSFW model when media scanning is on (one ONNX session shared by every caller). */
@@ -90,6 +93,26 @@ const nsfwModelOf = (env: BackendEnv) => {
   if (!nsfwModels.has(env)) nsfwModels.set(env, nsfwModel(env));
   return nsfwModels.get(env)!;
 };
+
+/**
+ * Loads the NSFW model before the server takes traffic. On a small CPU the first scan otherwise
+ * blocks every request for several seconds. A failure here is not fatal: the next scan retries.
+ */
+export async function warmModels(env: BackendEnv): Promise<void> {
+  const model = nsfwModelOf(env);
+  if (!model) return;
+  try {
+    const { default: sharp } = await import("sharp");
+    const blank = await sharp({
+      create: { width: 8, height: 8, channels: 3, background: "#ffffff" },
+    })
+      .png()
+      .toBuffer();
+    await model.classify(new Uint8Array(blank));
+  } catch (err) {
+    console.warn("NSFW model warm-up failed", err instanceof Error ? err.message : err);
+  }
+}
 
 /** Checks picture bytes with the NSFW model; fails closed. Off locally (like media scans). */
 export function imageChecker(env: BackendEnv) {
@@ -133,6 +156,24 @@ export function mediaScanners(env: BackendEnv, storage: Storage): MediaScanner[]
       videoWithoutPoster: env.MEDIA_SCAN_VIDEO,
     }),
   ];
+}
+
+/** Does the database answer within 5 seconds? */
+async function databaseAnswers(d: AppDeps): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      d.db.execute(sql`select 1`),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timeout")), 5_000);
+      }),
+    ]);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export interface ApiOptions {
@@ -181,6 +222,10 @@ export function createApi(options: ApiOptions = {}) {
       };
     })());
 
+  /** Unexpected errors of the last 10 minutes; the uptime monitor reads the count in /health. */
+  const errors = errorWindow(10 * 60_000, () => now().getTime());
+  const startedAt = new Date().toISOString();
+
   /** JSON bodies are small; file bytes only go through the signed local upload route. */
   const jsonBodyLimit = bodyLimit({
     maxSize: JSON_BODY_MAX_BYTES,
@@ -194,6 +239,16 @@ export function createApi(options: ApiOptions = {}) {
 
   const app = new Hono<AppEnv>()
     .basePath("/api")
+    // The site calls /api on its own origin (src/proxy.ts there), so this only matters for pages
+    // on montakun.com that call the backend host directly. No cookies cross origins.
+    .use(
+      cors({
+        origin: env.CORS_ORIGINS,
+        allowMethods: ["GET", "POST", "PATCH", "DELETE"],
+        allowHeaders: ["Content-Type", "Authorization"],
+        maxAge: 86_400,
+      }),
+    )
     .use((c, next) =>
       c.req.path.startsWith("/api/uploads/local/")
         ? next()
@@ -231,13 +286,22 @@ export function createApi(options: ApiOptions = {}) {
     .get("/health", async (c) => {
       const d = c.get("deps");
       c.header("Cache-Control", "no-store");
-      return c.json({
-        ok: true,
+      // ?deep=1 also asks the database, for the uptime monitor. The plain check stays cheap: a
+      // slow database must not make the host restart a healthy process.
+      const deep = c.req.query("deep") === "1";
+      const dbOk = deep ? await databaseAnswers(d) : undefined;
+      const body = {
+        ok: dbOk !== false,
+        host: d.env.host,
+        startedAt,
+        errors10m: errors.count(),
+        ...(deep ? { dbOk } : {}),
         db: d.database.kind,
         auth: d.auth.mode,
         storage: d.storage.kind,
         version: pkg.version,
-      });
+      };
+      return c.json(body, body.ok ? 200 : 503);
     })
     .route("/me", accountRoutes)
     .route("/dev", devRoutes)
@@ -273,6 +337,7 @@ export function createApi(options: ApiOptions = {}) {
       // A client value Postgres could not cast (e.g. a forged cursor): the caller's fault, not a 500.
       if (BAD_INPUT_SQLSTATES.has(sqlState(err) ?? ""))
         return apiError(c, 400, "BAD_REQUEST", "Invalid parameter");
+      errors.add();
       console.error("Unhandled error", describeError(err));
       return apiError(c, 500, "INTERNAL", "Something went wrong");
     });

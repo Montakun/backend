@@ -15,7 +15,7 @@ export function getVideoProvider(
       return createMockProvider();
     default:
       throw new Error(
-        `Provider "${chosen}" is not implemented yet. Use VIDEO_PROVIDER=mock until Montaku Video Sprint 7.`,
+        `Provider "${chosen}" is not implemented yet. Use VIDEO_PROVIDER=mock until Montakun Video Sprint 7.`,
       );
   }
 }

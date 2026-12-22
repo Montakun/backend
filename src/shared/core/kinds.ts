@@ -27,7 +27,7 @@ export type PromptStatus = (typeof PROMPT_STATUSES)[number];
 export const PROMPT_LICENSES = ["cc-by-4.0", "cc0", "custom"] as const;
 export type PromptLicense = (typeof PROMPT_LICENSES)[number];
 
-/** Limits from SRS "14. Montaku Prompts" §2. */
+/** Limits from SRS "14. Montakun Prompts" §2. */
 export const LIMITS = {
   promptMaxChars: 20_000,
   imageMaxBytes: 20 * 1024 * 1024,

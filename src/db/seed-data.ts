@@ -1,7 +1,7 @@
 import { detectPromptLang, type PromptKind } from "../shared/core";
 
 /**
- * Seed tickets ported from prototype v3 (design/montaku-prompts/prototype-v3). Images are
+ * Seed tickets ported from prototype v3 (design/montakun-prompts/prototype-v3). Images are
  * real generations served by the frontend under /seed/*.jpg; video tickets also have a short
  * /seed/<img>.mp4 (the .jpg is its poster). Inserted by src/db/seed.ts.
  */

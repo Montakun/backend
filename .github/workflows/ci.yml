@@ -3,7 +3,8 @@ name: CI/CD
 # Every branch push and every PR into main: format → lint → typecheck → test → build, a Postgres 17
 # integration run, the Docker image (built + compose smoke test), secret scan and dependency audit.
 # A tag v* (put on a commit that is already on main): the same checks, then the image is pushed to
-# ghcr.io/montakun/backend:<tag> + :latest and Fly.io runs that image (scripts/fly-deploy.sh).
+# ghcr.io/montakun/backend:<tag> + :latest ; Render (primary) builds and runs that commit and
+# Fly.io (standby) runs that image (scripts/render-deploy.sh, scripts/fly-deploy.sh).
 on:
   push:
     branches: ["**"]
@@ -81,18 +82,18 @@ jobs:
       postgres:
         image: pgvector/pgvector:pg17 # Postgres 17 + pgvector (assistant embeddings), like Supabase
         env:
-          POSTGRES_USER: montaku
-          POSTGRES_PASSWORD: montaku # gitleaks:allow (throwaway CI container)
-          POSTGRES_DB: montaku
+          POSTGRES_USER: montakun
+          POSTGRES_PASSWORD: montakun # gitleaks:allow (throwaway CI container)
+          POSTGRES_DB: montakun
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U montaku -d montaku"
+          --health-cmd "pg_isready -U montakun -d montakun"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
     env:
-      DATABASE_URL: postgres://montaku:montaku@localhost:5432/montaku # gitleaks:allow
+      DATABASE_URL: postgres://montakun:montakun@localhost:5432/montakun # gitleaks:allow
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -155,7 +156,7 @@ jobs:
         with:
           context: .
           load: true
-          tags: montaku-backend:local
+          tags: montakun-backend:local
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: compose.yaml starts (Postgres 17 + this image) and passes the smoke test
@@ -166,7 +167,7 @@ jobs:
             scripts/smoke.sh
       - name: The NSFW model loads and runs in the image
         run: |
-          docker run --rm --entrypoint node montaku-backend:local -e "
+          docker run --rm --entrypoint node montakun-backend:local -e "
             const ort = require('onnxruntime-node');
             ort.InferenceSession.create('models/moderation.int8.onnx').then(async (s) => {
               const x = new ort.Tensor('float32', new Float32Array(3 * 224 * 224), [1, 3, 224, 224]);
@@ -178,7 +179,7 @@ jobs:
             require('sharp');
           "
       - name: The image runs as a non-root user
-        run: test "$(docker run --rm --entrypoint id montaku-backend:local -u)" != "0"
+        run: test "$(docker run --rm --entrypoint id montakun-backend:local -u)" != "0"
       - name: Compose logs
         if: always()
         run: docker compose logs --no-color || true
@@ -226,9 +227,29 @@ jobs:
             org.opencontainers.image.version=${{ github.ref_name }}
           cache-from: type=gha
 
+  deploy-render:
+    name: Deploy to production (Render)
+    # The primary backend. Render builds the Dockerfile of the tagged commit; the tag is on main
+    # (checked by `publish`).
+    needs: [publish]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    concurrency:
+      group: render-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy the tagged commit and check /api/health
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_PUBLIC_URL: ${{ vars.RENDER_PUBLIC_URL || 'https://montakun-backend.onrender.com' }}
+        run: scripts/render-deploy.sh "$GITHUB_SHA"
+
   deploy:
-    name: Deploy to production (Fly.io)
-    # Fly.io runs the image that `publish` just pushed: ghcr.io/montakun/backend:<tag>.
+    name: Deploy to standby (Fly.io)
+    # Takes over when Render is down (frontend-prompts src/lib/backend-pool.ts). Fly.io runs the image that `publish` just pushed: ghcr.io/montakun/backend:<tag>.
     needs: [publish]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -238,7 +259,7 @@ jobs:
       packages: read
     environment:
       name: production
-      url: ${{ vars.BACKEND_PUBLIC_URL }}
+      url: https://${{ vars.FLY_APP }}.fly.dev
     concurrency:
       group: fly-production
       cancel-in-progress: false
@@ -254,5 +275,4 @@ jobs:
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           FLY_APP: ${{ vars.FLY_APP }}
-          BACKEND_PUBLIC_URL: ${{ vars.BACKEND_PUBLIC_URL }}
         run: scripts/fly-deploy.sh "$GITHUB_REF_NAME"

@@ -305,7 +305,7 @@ describe("own chat model (CHAT_URL)", () => {
     expect(calls[0]).toMatchObject({
       url: "https://chat.example/v1/chat/completions",
       auth: "Bearer secret",
-      body: { model: "montaku-chat-4b" },
+      body: { model: "montakun-chat-4b" },
     });
   });
 

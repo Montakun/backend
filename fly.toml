@@ -1,8 +1,10 @@
-# Montaku backend on Fly.io: one always-on Machine in Singapore running the GHCR image.
+# Montakun backend on Fly.io: the STANDBY. Render is the primary; the frontend switches here when
+# Render is down (frontend-prompts src/lib/backend-pool.ts). One Machine in Singapore running the GHCR
+# image; it stops when idle and starts on the first request (about 10 s), so waiting costs almost nothing.
 # CI deploys it on every v* tag (scripts/fly-deploy.sh); nothing is built on Fly.
 # Secrets (DATABASE_URL, SUPABASE_*, R2_*, CRON_SECRET, SESSION_SECRET...) are set once with
 # `fly secrets set`, see README → "Cài đặt một lần cho deploy".
-app = "montaku-backend"
+app = "backend-thni4q"
 primary_region = "sin"
 kill_signal = "SIGTERM"
 kill_timeout = "10s"
@@ -23,10 +25,9 @@ kill_timeout = "10s"
 [http_service]
   internal_port = 4000
   force_https = true
-  # Never sleep: the first visitor must not wait for a cold start.
-  auto_stop_machines = "off"
+  auto_stop_machines = "stop"
   auto_start_machines = true
-  min_machines_running = 1
+  min_machines_running = 0
 
   [http_service.concurrency]
     type = "requests"
