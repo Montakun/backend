@@ -37,7 +37,8 @@ function localVerifier(base: string, model: string) {
     return json.choices[0]?.message.content ?? "";
   });
 }
-const verifier = url ? localVerifier(url, arg("model") ?? "gemma4") : createSystemAi(env).verifier;
+const model = arg("model") ?? "gemma4";
+const verifier = url ? localVerifier(url, model) : createSystemAi(env).verifier;
 
 const todo = samples.filter((x) => !only || x.name.includes(only));
 let wrong = 0;
@@ -73,5 +74,7 @@ await Promise.all(
     for (let x = queue.shift(); x; x = queue.shift()) await run(x);
   }),
 );
-console.warn(`\n${todo.length - wrong}/${todo.length} as expected (${verifier.model})`);
+console.warn(
+  `\n${todo.length - wrong}/${todo.length} as expected (${url ? model : env.AI_PROVIDER === "cloudflare" ? "Workers AI" : "mock"})`,
+);
 process.exitCode = wrong ? 1 : 0;
