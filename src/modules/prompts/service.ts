@@ -34,7 +34,16 @@ import {
   type Media,
 } from "./cards";
 import { mixFeed } from "./mix";
-import { createSkill, skillTypeOut, newSkillSchema, type SkillChip } from "./skills";
+import {
+  checkSkillFile,
+  createSkill,
+  newSkillSchema,
+  sharedSkill,
+  skillForCheck,
+  skillTypeIn,
+  skillTypeOut,
+  type SkillChip,
+} from "./skills";
 
 // ---------------------------------------------------------------------------
 // Feed
@@ -627,6 +636,7 @@ async function llmCheck(
     negativePrompt?: string | null;
     model: string;
     tags: string[];
+    skill?: ReturnType<typeof skillForCheck>;
   },
 ): Promise<LlmCheck | null> {
   if (!deps.env.publishVerify) return null;
@@ -733,6 +743,9 @@ export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: Cr
       .where(and(eq(s.prompts.id, input.remixOf), isPublic()));
     if (!parent) throw new ApiError(400, "BAD_REQUEST", "remixOf is not a published ticket");
   }
+  const file = input.newSkill
+    ? await checkSkillFile(deps, viewer, input.newSkill, promptText)
+    : undefined;
   // Outside the transaction: the LLM can take seconds.
   const check = input.publish
     ? await llmCheck(deps, viewer, {
@@ -743,6 +756,15 @@ export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: Cr
         negativePrompt: input.negativePrompt ?? null,
         model,
         tags: input.tags ?? [],
+        ...(input.newSkill && (file || input.newSkill.type === "comfyui_workflow")
+          ? {
+              skill: skillForCheck(
+                skillTypeIn(input.newSkill.type),
+                input.newSkill.description,
+                file,
+              ),
+            }
+          : {}),
       })
     : null;
   const now = deps.now();
@@ -881,6 +903,7 @@ export async function updatePrompt(
     input.tags !== undefined ||
     input.media !== undefined;
   const recheck = goingToPublish || (live && contentChanged);
+  if (input.newSkill) await checkSkillFile(deps, viewer, input.newSkill, promptText);
   const check = recheck
     ? await llmCheck(deps, viewer, {
         kind: input.kind ?? p.kind,
@@ -899,6 +922,7 @@ export async function updatePrompt(
               .innerJoin(s.tags, eq(s.tags.id, s.promptTags.tagId))
               .where(eq(s.promptTags.promptId, id))
           ).map((t) => t.name),
+        skill: await sharedSkill(deps, id, viewer.id),
       })
     : null;
   const now = deps.now();

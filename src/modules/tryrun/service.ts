@@ -3,7 +3,7 @@ import { schema as s } from "../../db";
 import { limitAction } from "../../http/limits";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { refundCredit, rewardVerifiedShare, spendCredit } from "../credit";
-import { canSee } from "../prompts";
+import { canSee, sharedSkill } from "../prompts";
 import type { Aspect } from "../video";
 
 const DAY = 86_400_000;
@@ -224,6 +224,7 @@ export async function verifyPrompt(deps: AppDeps, user: SessionUser, promptId: s
       negativePrompt: p.negativePrompt,
       model: p.model,
       tags: tags.map((t) => t.name),
+      skill: await sharedSkill(deps, p.id, p.authorId),
     });
   } catch (err) {
     console.error("verify failed", p.id, err instanceof Error ? err.message : err);

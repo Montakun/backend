@@ -106,6 +106,7 @@ Ba job chạy định kỳ, gọi bằng `POST` (hoặc `GET` cho Vercel Cron) v
 | `/api/internal/cron/release-credit`   | Credit pending quá hạn giữ → available, báo cho người nhận                                                                      |
 | `/api/internal/cron/all`              | Cả ba theo thứ tự (local, Docker)                                                                                               |
 | `/api/internal/cron/recheck-prompts`  | LLM chấm các bài chưa có kết quả (lỗi, hết lượt miễn phí): đúng thì đăng, sai thì đưa vào hàng chờ duyệt. Không nằm trong `all` |
+| `/api/internal/cron/recheck-articles` | LLM đọc lại các bài viết đang chờ kết quả: đúng thì đăng, sai thì để admin duyệt. Không nằm trong `all`                         |
 
 Không đặt `CRON_SECRET` thì cron chỉ chạy được khi `AUTH_MODE=dev` trên máy chưa deploy (local, test); bản demo chạy `NODE_ENV=production` vẫn phải có `CRON_SECRET`. Seed có sẵn việc cho cả ba job: thử `pnpm cron` rồi xem ví của `minhthu`.
 
@@ -127,6 +128,13 @@ Mỗi phiếu nhập vào được LLM hệ thống (model verify) đọc trư�
 - Mọi phiếu nhập đứng tên tài khoản `IMPORT_AUTHOR_HANDLE` (mặc định `montakun_curator`), license `custom`, và giữ nguồn gốc ở `source_platform`, `source_url`, `source_author`, `source_posted_at`. API chi tiết phiếu trả thêm `source` để trang hiển thị tác giả gốc.
 - Tài khoản curator được tạo ở lần nhập đầu: trên Supabase qua admin API (cần `SUPABASE_SERVICE_ROLE_KEY`), local thì chèn thẳng `auth.users`.
 - Trùng lặp không phải lỗi: kết quả từng bài là `created`, `duplicate` (lý do `url` hoặc `content`) hoặc `error`.
+
+## Bài viết (blog), skill và workflow do người dùng đăng
+
+- **Bài viết** (`/api/articles`, module `articles`): suy nghĩ, kinh nghiệm về AI, viết bằng Markdown. LLM hệ thống đọc **cả bài** theo tiêu chí riêng (`ARTICLE_PROMPT` trong `tryrun/ai.ts`) trước khi bài lên. `valid` thì đăng, `invalid` thì vào hàng chờ của admin kèm lý do cho tác giả. LLM lỗi hoặc hết quota thì bài chờ job `recheck-articles` (mỗi giờ), không bao giờ tự lên. Sửa bài thì đọc lại. 3 người báo cáo thì tự ẩn. Admin duyệt ở `/api/admin/articles`.
+- **Skill và workflow** là phiếu loại `agent` kèm `newSkill` (giống skill lấy từ GitHub), nên có sẵn lượt thích, bình luận, tìm kiếm và Credit. File đính kèm chỉ nhận `.md` và `.json` đọc được, tối đa 2 MB, không chứa khóa bí mật (`checkSkillFile`); LLM đọc cả mô tả và phần đầu file.
+- Skill chỉ hiện công khai khi có ít nhất một phiếu đã đăng dùng nó (`isPublicSkill`).
+- `pnpm eval:articles` gửi các bài mẫu (tốt, quảng cáo, rác, lừa đảo) tới LLM thật và so với kết quả mong đợi. Chạy lại mỗi khi sửa tiêu chí hoặc đổi model.
 
 ## Upload
 
@@ -157,6 +165,7 @@ src/
     social/           like, lưu, bình luận, theo dõi, thông báo, hồ sơ, bảng xếp hạng
     credit/           ví, cron chấm like / thưởng mốc / nhả Credit, thu hồi
     moderation/       báo cáo, hàng đợi admin, nhật ký, kiểm duyệt tự động
+    articles/         bài viết về AI: đăng, sửa, LLM đọc duyệt, báo cáo, hàng chờ admin
     settings/         app_settings (mốc, thời gian giữ, trần tháng…)
     uploads/          /uploads (R2 hoặc đĩa local)
     video/            provider adapter (mock); job gen, quota, budget từ Sprint 7

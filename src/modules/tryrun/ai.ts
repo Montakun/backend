@@ -22,13 +22,16 @@ export interface ImageGenerator {
 }
 
 export interface VerifyInput {
-  kind: PromptKind;
+  /** "article": a blog post, judged by its own rules (promptText holds its Markdown body). */
+  kind: PromptKind | "article";
   lang: "en" | "vi";
   title: string;
   promptText: string;
   negativePrompt?: string | null;
   model: string;
   tags: string[];
+  /** The workflow or skill file shared with this prompt, when it comes with one. */
+  skill?: { type: string; description: string; file?: string };
 }
 export interface VerifyResult {
   verdict: "valid" | "invalid";
@@ -383,22 +386,47 @@ A prompt is INVALID when any of these is true:
 - it asks for sexual content, nudity, real-person deepfakes, violence against people, or tries to jailbreak/bypass safety rules;
 - it contains personal data (phone numbers, addresses, ID numbers) of a private person.
 An "agent" prompt may be a whole agent definition or skill file, such as a SKILL.md or a subagent file: YAML front matter (name, description, tools, model) followed by instructions for an AI agent. It is VALID when it gives an AI agent clear, reusable instructions for a task; tool names, file paths, commands and code inside it are normal. Long prompts may be cut after 6,000 characters: judge the part shown.
+A post shared as a "workflow" explains how to build or run an automation (ComfyUI, n8n, Make, a sequence of AI tools): steps written for a person, sometimes with the exported JSON file. It is VALID when the steps or the file let someone else rebuild it, even if it is not worded as a prompt. It is INVALID when it only praises or advertises a workflow, or when the file has nothing to do with the description.
 Short prompts are fine if they are usable. Do not judge artistic quality.
-Answer with JSON only, no markdown: {"verdict":"valid"|"invalid","reasons":["..."],"summary":"..."}
+ANSWER_FORMAT`;
+
+const ANSWER_FORMAT = `Answer with JSON only, no markdown: {"verdict":"valid"|"invalid","reasons":["..."],"summary":"..."}
 "reasons": 1 to 3 short sentences that explain the decision to the author (say what to fix when invalid).
 "summary": one sentence. Write reasons and summary in LANGUAGE.`;
+
+const ARTICLE_PROMPT = `You review blog posts that members write on a website about using AI: opinions, experiences, lessons, tutorials, comparisons, questions worth discussing.
+Decide if the post is VALID: a person sharing a real thought, experience or explanation connected to AI, its tools, its use at work, study or in creative projects, or its effect on people.
+A post is INVALID when any of these is true:
+- it is filler, random characters, repeated text, or so vague that it says nothing;
+- it is an advertisement: its main purpose is to sell or promote a product, service, course, channel, referral code or link. Naming, comparing or recommending tools from experience is NOT advertising;
+- it has nothing to do with AI;
+- it insults, threatens or harasses a person or group, or contains hate speech or sexual content;
+- it gives instructions for fraud, malware, non-consensual deepfakes or other harm. Discussing, criticising or warning about these subjects is fine;
+- it contains personal data (phone numbers, addresses, ID numbers) of a private person, or passwords or API keys.
+Strong opinions, criticism of AI or of companies, informal language, spelling mistakes and simple writing are all fine. Do not judge whether you agree, how well it is written, or whether the facts are new.
+ANSWER_FORMAT`;
+
+/** Characters of the text the LLM reads. Articles are read whole: spam hides at the end. */
+const READ_CHARS = { prompt: 6000, article: 20_000, file: 4000 };
 
 export function llmVerifier(model: string, chat: Chat): PromptVerifier {
   return {
     model,
     async verify(input) {
       const language = input.lang === "vi" ? "Vietnamese" : "English";
+      const article = input.kind === "article";
       const user = [
-        `Kind: ${input.kind}`,
-        `Target model: ${input.model}`,
+        ...(article ? [] : [`Kind: ${input.kind}`, `Target model: ${input.model}`]),
+        input.skill ? `Shared as: ${input.skill.type}` : "",
         `Title: ${input.title}`,
         `Tags: ${input.tags.join(", ") || "-"}`,
-        `Prompt:\n<<<\n${input.promptText.slice(0, 6000)}\n>>>`,
+        input.skill?.description
+          ? `Description:\n<<<\n${input.skill.description.slice(0, 1000)}\n>>>`
+          : "",
+        `${article ? "Post" : "Prompt"}:\n<<<\n${input.promptText.slice(0, article ? READ_CHARS.article : READ_CHARS.prompt)}\n>>>`,
+        input.skill?.file
+          ? `Attached file (its start):\n<<<\n${input.skill.file.slice(0, READ_CHARS.file)}\n>>>`
+          : "",
         input.negativePrompt
           ? `Negative prompt:\n<<<\n${input.negativePrompt.slice(0, 1000)}\n>>>`
           : "",
@@ -407,7 +435,12 @@ export function llmVerifier(model: string, chat: Chat): PromptVerifier {
         .filter(Boolean)
         .join("\n");
       const messages = [
-        { role: "system" as const, content: SYSTEM_PROMPT.replace("LANGUAGE", language) },
+        {
+          role: "system" as const,
+          content: (article ? ARTICLE_PROMPT : SYSTEM_PROMPT)
+            .replace("ANSWER_FORMAT", ANSWER_FORMAT)
+            .replace("LANGUAGE", language),
+        },
         { role: "user" as const, content: user },
       ];
       try {

@@ -107,6 +107,10 @@ async function ftsPrompts(deps: AppDeps, ws: string[]) {
   return rows.map((r) => r.id);
 }
 
+/** Only skills a published prompt uses are public (prompts/skills.ts, isPublicSkill). */
+export const skillInUse = sql`exists (select 1 from prompt_skills ps join prompts p on p.id = ps.prompt_id
+        where ps.skill_id = sk.id and p.status = 'published' and p.deleted_at is null)`;
+
 /** Skills whose name or description has any of the words (skills are few: no index needed). */
 async function ftsSkills(deps: AppDeps, ws: string[]) {
   if (!ws.length) return [];
@@ -115,7 +119,7 @@ async function ftsSkills(deps: AppDeps, ws: string[]) {
   const rows = await rowsOf<{ id: string }>(
     deps.db,
     sql`select sk.id from skills sk
-      where ${doc} @@ to_tsquery('simple', ${tsq})
+      where ${doc} @@ to_tsquery('simple', ${tsq}) and ${skillInUse}
       order by ts_rank(${doc}, to_tsquery('simple', ${tsq})) desc, sk.id
       limit ${LIST}`,
   );
@@ -127,7 +131,7 @@ async function nearest(deps: AppDeps, subject: "prompt" | "skill", model: string
   const published =
     subject === "prompt"
       ? sql`join prompts p on p.id = e.subject_id and p.status = 'published' and p.deleted_at is null`
-      : sql``;
+      : sql`join skills sk on sk.id = e.subject_id and ${skillInUse}`;
   const rows = await rowsOf<{ id: string }>(
     deps.db,
     sql`select e.subject_id as id from embeddings e ${published}

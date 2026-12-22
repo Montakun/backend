@@ -25,6 +25,11 @@ export const ACTION_LIMITS = {
   /** New posts, drafts included. */
   create: [[60, HOUR]],
   skill: [[20, DAY]],
+  /** Blog posts, edits included: each one is read by the system LLM. */
+  article: [
+    [10, HOUR],
+    [20, DAY],
+  ],
   upload: [[300, DAY]],
   /** Each one runs the system LLM. */
   llm: [[40, HOUR]],

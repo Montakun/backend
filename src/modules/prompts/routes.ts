@@ -30,6 +30,7 @@ import {
   updatePromptSchema,
 } from "./service";
 import {
+  checkSkillFile,
   createSkill,
   listSkills,
   newSkillSchema,
@@ -105,7 +106,7 @@ export const skillRoutes = new Hono<AppEnv>()
   })
   .get("/:slug", async (c) => {
     const deps = c.get("deps");
-    const skill = await skillBySlug(deps, c.req.param("slug"));
+    const skill = await skillBySlug(deps, c.get("user"), c.req.param("slug"));
     if (!skill) throw new ApiError(404, "NOT_FOUND", "No such skill");
     const q = query(
       c,
@@ -121,7 +122,7 @@ export const skillRoutes = new Hono<AppEnv>()
   /** GET /api/skills/:slug/prompts: the skill's tickets, one page at a time. */
   .get("/:slug/prompts", async (c) => {
     const deps = c.get("deps");
-    const skill = await skillBySlug(deps, c.req.param("slug"));
+    const skill = await skillBySlug(deps, c.get("user"), c.req.param("slug"));
     if (!skill) throw new ApiError(404, "NOT_FOUND", "No such skill");
     const q = query(c, z.object(pageQuery));
     const page = await cardPage(deps, c.get("user"), skillPromptsWhere(skill.id), q);
@@ -133,6 +134,7 @@ export const skillRoutes = new Hono<AppEnv>()
     const deps = c.get("deps");
     const input = await body(c, newSkillSchema);
     await limitRequest(c, "skill", user);
+    await checkSkillFile(deps, user, input, "");
     const row = await createSkill(deps, deps.db as Db, user, input);
     return c.json(await skillById(deps, row.id), 201);
   });
