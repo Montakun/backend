@@ -39,8 +39,11 @@ const normTags = (tags: string[]) => [
 export function excerpt(markdown: string, max = 240): string {
   const text = markdown
     .replace(/```[\s\S]*?(?:```|$)/g, " ")
+    // Headings and table rows read as noise once they run into the sentences around them.
+    .replace(/^\s*(?:#{1,6}\s|\|).*$/gm, " ")
+    .replace(/<\/?[a-z][^>]*>/gi, " ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
+    .replace(/^\s*(?:>|[-*+]|\d+\.)\s+/gm, "")
     .replace(/[*_`~]/g, "")
     .replace(/\s+/g, " ")
     .trim();

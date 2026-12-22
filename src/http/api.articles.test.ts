@@ -55,7 +55,7 @@ describe("blog posts", () => {
       author: { handle: "minhthu" },
     });
     expect(first.excerpt).toBe(
-      "Three months with an agent I let an agent write our release notes. It saved hours, then invented a feature nobody built.",
+      "I let an agent write our release notes. It saved hours, then invented a feature nobody built.",
     );
     const one = await t.get(`/articles/${r.json.slug}`);
     expect(one.json.body).toBe(BODY);
