@@ -64,8 +64,9 @@ jobs:
           echo
       - name: Check prompts the system LLM has not judged yet
         # Holds the ones it calls invalid and publishes the held ones it calls valid.
+        # It starts no new verdict after 75 s, and one verdict can take 2 minutes (two tries of 60 s).
         continue-on-error: true
         run: |
-          curl -fsS --max-time 110 \
+          curl -fsS --max-time 240 \
             -X POST -H "Authorization: Bearer $CRON_SECRET" "$BACKEND/api/internal/cron/recheck-prompts"
           echo

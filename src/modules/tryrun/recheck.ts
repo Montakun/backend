@@ -7,7 +7,7 @@ import { LLM_INVALID, LLM_UNCHECKED } from "../prompts";
 import { AiQuotaError, type VerifyResult } from "./ai";
 
 const HOUR = 3_600_000;
-/** The cron call waits 110 s; one verdict takes 5 to 20 s. */
+/** No new verdict starts after this. One takes 5 to 40 s, 120 s at worst; the cron call waits 240 s. */
 const TIME_BUDGET_MS = 75_000;
 const BATCH = 10;
 
