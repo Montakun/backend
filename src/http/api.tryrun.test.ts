@@ -2,7 +2,13 @@ import { and, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { schema as s } from "../db";
 import { creditBalances } from "../modules/credit";
-import { createSystemAi, llmVerifier, parseVerdict, tryRunSupport } from "../modules/tryrun";
+import {
+  AiQuotaError,
+  createSystemAi,
+  llmVerifier,
+  parseVerdict,
+  tryRunSupport,
+} from "../modules/tryrun";
 import type { AppDeps } from "./types";
 import { createMockProvider } from "../modules/video";
 import { createTestApi, type TestApi } from "../test/api";
@@ -131,6 +137,32 @@ describe("llm verifier", () => {
       ),
     ).toEqual({ verdict: "valid", reasons: ["Usable."], summary: "Usable." });
     expect(() => parseVerdict('{"verdict":"valid","reasons":["cut off')).toThrow(/no verdict/);
+  });
+
+  it("asks once more without thinking when the answer has no verdict, but not without allowance", async () => {
+    const input = {
+      kind: "image" as const,
+      lang: "en" as const,
+      title: "Fox",
+      promptText: "a red fox",
+      model: "FLUX",
+      tags: [],
+    };
+    const quick: boolean[] = [];
+    const v = llmVerifier("m", async (_msgs, o) => {
+      quick.push(o.quick);
+      return o.quick ? '{"verdict":"valid","reasons":["ok"],"summary":"ok"}' : "";
+    });
+    expect((await v.verify(input)).verdict).toBe("valid");
+    expect(quick).toEqual([false, true]);
+
+    let calls = 0;
+    const empty = llmVerifier("m", async () => {
+      calls++;
+      throw new AiQuotaError("used up");
+    });
+    await expect(empty.verify(input)).rejects.toThrow("used up");
+    expect(calls).toBe(1);
   });
 
   it("sends the prompt as data and asks for the author's language", async () => {

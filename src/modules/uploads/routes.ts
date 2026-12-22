@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { schema as s } from "../../db";
 import { body, noStore, requireUser } from "../../http/helpers";
+import { limitRequest } from "../../http/limits";
 import { ApiError, type AppEnv, type Ctx } from "../../http/types";
 import { checkUploadFor, objectKey, sniffMatches, UPLOAD_PURPOSES } from "../../storage";
 
@@ -76,6 +77,7 @@ export const uploadRoutes = new Hono<AppEnv>()
         });
       throw new ApiError(400, "BAD_REQUEST", `Files of type ${input.mime} are not allowed`);
     }
+    await limitRequest(c, "upload", user);
     const key = objectKey(user.id, randomUUID(), input.fileName, input.mime);
     await deps.db.insert(s.uploads).values({
       key,

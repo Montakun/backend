@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { rowsOf, schema as s, type Db } from "../../db";
 import { slugify } from "../../db/seed-data";
@@ -12,7 +12,14 @@ import {
   promptLangSchema,
 } from "../../shared/core";
 import { checkUploadFor, objectKey } from "../../storage";
-import { publishInTx, setMedia, setTags, type MediaRow } from "../prompts/service";
+import {
+  LLM_INVALID,
+  LLM_UNCHECKED,
+  publishInTx,
+  setMedia,
+  setTags,
+  type MediaRow,
+} from "../prompts/service";
 import type { VerifyResult } from "../tryrun/ai";
 import { githubOwner, SKILL_TYPES, skillTypeIn } from "../prompts/skills";
 
@@ -255,6 +262,17 @@ export const importItemSchema = z.object({
   media: z.array(mediaSchema).max(LIMITS.mediaPerPrompt).default([]),
   /** published: goes live after the automatic check; pending_review: waits in the moderation queue. */
   status: z.enum(["published", "pending_review"]).default("published"),
+  /**
+   * The verdict /check-prompts gave this very text a moment ago (the pipeline asks before it uploads
+   * anything), so the LLM does not read it twice.
+   */
+  check: z
+    .object({
+      verdict: z.literal("valid"),
+      reasons: z.array(z.string().max(500)).max(5).default([]),
+      summary: z.string().max(1000).default(""),
+    })
+    .optional(),
 });
 export const importPromptsSchema = z.object({
   items: z
@@ -304,20 +322,14 @@ export async function importPrompts(deps: AppDeps, input: z.infer<typeof importP
   };
 }
 
-async function importOne(deps: AppDeps, authorId: string, item: ImportItem): Promise<ImportResult> {
-  const sourceUrl = item.source.url;
-  const { known } = await knownItems(deps, {
-    items: [{ sourceUrl, contentHash: item.contentHash }],
-  });
-  if (known[0]) return { sourceUrl, result: "duplicate", reason: known[0].reason };
-
-  // Every file (and poster) must be a curator upload signed by /uploads, with matching type/size.
-  const keys = item.media.flatMap((m) => (m.posterKey ? [m.key, m.posterKey] : [m.key]));
+/** Every file (and poster) must be a curator upload signed by /uploads, with matching type/size. */
+async function checkFiles(deps: AppDeps, authorId: string, media: ImportItem["media"]) {
+  const keys = media.flatMap((m) => (m.posterKey ? [m.key, m.posterKey] : [m.key]));
   if (new Set(keys).size !== keys.length)
     throw new ApiError(400, "BAD_REQUEST", "The same file appears twice");
   const ups = await deps.db.select().from(s.uploads).where(inArray(s.uploads.key, keys));
   const byKey = new Map(ups.map((u) => [u.key, u]));
-  for (const m of item.media) {
+  for (const m of media) {
     const u = byKey.get(m.key);
     if (!u || u.ownerId !== authorId)
       throw new ApiError(400, "BAD_REQUEST", `Unknown upload ${m.key}`);
@@ -334,10 +346,25 @@ async function importOne(deps: AppDeps, authorId: string, item: ImportItem): Pro
     )
       throw new ApiError(400, "BAD_REQUEST", `Unknown poster ${m.posterKey}`);
   }
+}
+
+async function importOne(deps: AppDeps, authorId: string, item: ImportItem): Promise<ImportResult> {
+  const sourceUrl = item.source.url;
+  const { known } = await knownItems(deps, {
+    items: [{ sourceUrl, contentHash: item.contentHash }],
+  });
+  if (known[0]) return { sourceUrl, result: "duplicate", reason: known[0].reason };
+
+  await checkFiles(deps, authorId, item.media);
 
   // The system LLM reads the prompt first (outside the transaction: it can take seconds).
-  // "invalid" (not a real prompt, wrong kind, not allowed) waits in the review queue.
-  const check = deps.env.IMPORT_VERIFY ? await verifyItem(deps, item) : null;
+  // Only "valid" goes live. "invalid" (not a real prompt, wrong kind, not allowed) waits in the
+  // review queue; so does a prompt the LLM could not judge, until recheck-prompts asks again.
+  const check: Check | null = !deps.env.IMPORT_VERIFY
+    ? null
+    : item.check
+      ? { ...item.check, latencyMs: 0 }
+      : await verifyItem(deps, item);
 
   const now = deps.now();
   const created = await deps.db.transaction(async (tx) => {
@@ -381,11 +408,15 @@ async function importOne(deps: AppDeps, authorId: string, item: ImportItem): Pro
     await linkSkills(deps, db, id, authorId, item.skills);
     await setMedia(db, id, item.media satisfies MediaRow[]);
     let status: string = await publishInTx(deps, db, id, now);
-    const hold = item.status === "pending_review" || check?.verdict === "invalid";
-    if (hold && status === "published") {
+    const flags = [
+      ...(item.status === "pending_review" ? ["import:review"] : []),
+      ...(check?.verdict === "invalid" ? [LLM_INVALID] : []),
+      ...(check?.verdict === "error" ? [LLM_UNCHECKED] : []),
+    ];
+    if (flags.length && status === "published") {
       await db
         .update(s.prompts)
-        .set({ status: "pending_review", publishedAt: null })
+        .set({ status: "pending_review", publishedAt: null, moderationFlags: flags })
         .where(eq(s.prompts.id, id));
       status = "pending_review";
     }
@@ -410,6 +441,70 @@ async function importOne(deps: AppDeps, authorId: string, item: ImportItem): Pro
   return { ...created, check: { verdict: check.verdict, reasons: check.reasons } };
 }
 
+// ---------------------------------------------------------------------------
+// Video tickets that went in with a preview picture only
+// ---------------------------------------------------------------------------
+/** Imported video tickets without a video file, newest first: the pipeline downloads them again. */
+export async function missingVideos(deps: AppDeps) {
+  const author = await importAuthor(deps);
+  const rows = await deps.db
+    .select({ sourceUrl: s.prompts.sourceUrl, title: s.prompts.title })
+    .from(s.prompts)
+    .where(
+      and(
+        eq(s.prompts.authorId, author.id),
+        eq(s.prompts.kind, "video"),
+        inArray(s.prompts.status, ["published", "pending_review"]),
+        isNull(s.prompts.deletedAt),
+        isNotNull(s.prompts.sourceUrl),
+        sql`not exists (select 1 from prompt_media m where m.prompt_id = ${s.prompts.id} and m.kind = 'video')`,
+      ),
+    )
+    .orderBy(desc(s.prompts.createdAt))
+    .limit(500);
+  return { items: rows };
+}
+
+export const replaceMediaSchema = z.object({
+  sourceUrl: httpUrl,
+  media: z.array(mediaSchema).min(1).max(LIMITS.mediaPerPrompt),
+});
+
+/**
+ * Swaps the files of an imported ticket (preview picture -> the real video). The new files go
+ * through the automatic check like any other; a ticket that waits for review keeps waiting.
+ */
+export async function replaceMedia(deps: AppDeps, input: z.infer<typeof replaceMediaSchema>) {
+  const author = await importAuthor(deps);
+  const [p] = await deps.db
+    .select()
+    .from(s.prompts)
+    .where(and(eq(s.prompts.sourceUrl, input.sourceUrl), eq(s.prompts.authorId, author.id)));
+  if (!p || p.deletedAt || (p.status !== "published" && p.status !== "pending_review"))
+    throw new ApiError(404, "NOT_FOUND", "No such imported ticket");
+  await checkFiles(deps, author.id, input.media);
+  const status = await deps.db.transaction(async (tx) => {
+    const db = tx as unknown as Db;
+    await setMedia(db, p.id, input.media satisfies MediaRow[]);
+    const checked = await publishInTx(deps, db, p.id, deps.now());
+    if (p.status === "published") return checked;
+    const [after] = await db
+      .select({ flags: s.prompts.moderationFlags })
+      .from(s.prompts)
+      .where(eq(s.prompts.id, p.id));
+    await db
+      .update(s.prompts)
+      .set({
+        status: "pending_review",
+        publishedAt: p.publishedAt,
+        moderationFlags: [...new Set([...p.moderationFlags, ...after!.flags])],
+      })
+      .where(eq(s.prompts.id, p.id));
+    return "pending_review" as const;
+  });
+  return { id: p.id, slug: p.slug, status };
+}
+
 type Check = {
   verdict: VerifyResult["verdict"] | "error";
   reasons: string[];
@@ -419,7 +514,7 @@ type Check = {
   error?: string;
 };
 
-/** The system LLM's verdict on one prompt; a checker failure is "error" and changes nothing. */
+/** The system LLM's verdict on one prompt; a checker failure is "error". */
 async function verifyItem(
   deps: AppDeps,
   item: Pick<

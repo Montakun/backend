@@ -10,6 +10,7 @@ import {
   requireUser,
   uuidParam,
 } from "../../http/helpers";
+import { limitRequest } from "../../http/limits";
 import type { AppEnv } from "../../http/types";
 import { loadSettings, settingsPatchSchema } from "../settings";
 import { overview } from "./overview";
@@ -37,6 +38,7 @@ export const reportRoutes = new Hono<AppEnv>().post("/:id/report", async (c) => 
     }),
   );
   await requireTurnstile(c, input.turnstileToken);
+  await limitRequest(c, "report", user);
   return c.json(await reportPrompt(c.get("deps"), user, uuidParam(c), input), 201);
 });
 

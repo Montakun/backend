@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { schema as s } from "../db";
+import { createSystemAi } from "../modules/tryrun";
 import { createTestApi, PNG, type TestApi } from "../test/api";
 
 /** Content import for the data pipeline (/api/internal/import). */
@@ -235,6 +236,54 @@ describe("content import", () => {
     expect(v!.reasons.length).toBeGreaterThan(0);
   });
 
+  it("holds what the system check could not judge, until the job asks again", async () => {
+    let failing = true;
+    const mock = createSystemAi({ AI_PROVIDER: "mock", CF_IMAGE_MODEL: "x", CF_LLM_MODEL: "x" });
+    const own = await createTestApi({
+      ai: {
+        ...mock,
+        verifier: {
+          model: "x",
+          verify: (i) => (failing ? Promise.reject(new Error("no JSON")) : mock.verifier.verify(i)),
+        },
+      },
+    });
+    const text = "You are a careful editor. Keep every fact and shorten the text by half.";
+    const agent = (n: string, extra: object = {}) => ({
+      ...item("unused", {
+        kind: "agent",
+        model: "Any LLM",
+        promptText: `${text} ${n}`,
+        contentHash: sha(text + n),
+        source: { platform: "reddit", url: `https://www.reddit.com/r/ai/comments/${n}/` },
+        ...extra,
+      }),
+      media: [],
+      params: {},
+    });
+    const r = await own.call("POST", "/internal/import/prompts", {
+      body: { items: [agent("e1"), agent("e2", { status: "pending_review" })] },
+    });
+    expect(r.json.results.map((x: { status: string }) => x.status)).toEqual([
+      "pending_review",
+      "pending_review",
+    ]);
+    // Judged by /check-prompts just before: not asked again.
+    const judged = await own.call("POST", "/internal/import/prompts", {
+      body: { items: [agent("e3", { check: { verdict: "valid", reasons: ["ok"] } })] },
+    });
+    expect(judged.json.results[0].status).toBe("published");
+    failing = false;
+    own.advance(3_600_000);
+    for (let i = 0; i < 5; i++) await own.call("POST", "/internal/cron/recheck-prompts");
+    const status = async (i: number) =>
+      (await own.db.select().from(s.prompts).where(eq(s.prompts.id, r.json.results[i].id)))[0]!
+        .status;
+    expect(await status(0)).toBe("published");
+    // The pipeline asked for a person to look at this one.
+    expect(await status(1)).toBe("pending_review");
+  }, 60_000);
+
   it("spot-checks prompts with the system models without saving them", async () => {
     const before = (await t.db.select({ id: s.prompts.id }).from(s.prompts)).length;
     const r = await t.call("POST", "/internal/import/check-prompts", {
@@ -259,6 +308,55 @@ describe("content import", () => {
     expect(b).toMatchObject({ ref: "b", verdict: "invalid" });
     expect(b.image).toBeUndefined();
     expect((await t.db.select({ id: s.prompts.id }).from(s.prompts)).length).toBe(before);
+  });
+
+  it("swaps the preview picture of a video prompt for the real video", async () => {
+    const url = "https://www.reddit.com/r/aivideo/comments/vid1/";
+    const text = "Slow dolly shot over a misty rice terrace at sunrise, 24 fps, cinematic";
+    const made = await t.call("POST", "/internal/import/prompts", {
+      body: {
+        items: [
+          item(await uploadAsCurator(), {
+            kind: "video",
+            model: "Veo 3",
+            promptText: text,
+            contentHash: sha(text),
+            source: { platform: "reddit", url },
+          }),
+        ],
+      },
+    });
+    const { slug } = made.json.results[0];
+    const missing = async () =>
+      (await t.get("/internal/import/missing-videos")).json.items.map(
+        (i: { sourceUrl: string }) => i.sourceUrl,
+      );
+    expect(await missing()).toContain(url);
+
+    const mp4 = new Uint8Array([0, 0, 0, 24, ...Buffer.from("ftypmp42"), ...Array(12).fill(0)]);
+    const video = {
+      key: await uploadAsCurator(mp4, "video/mp4"),
+      kind: "video",
+      mime: "video/mp4",
+      size: mp4.length,
+      width: 1280,
+      height: 720,
+      durationS: 6,
+      posterKey: await uploadAsCurator(),
+    };
+    const r = await t.call("POST", "/internal/import/media", {
+      body: { sourceUrl: url, media: [video] },
+    });
+    expect(r.status).toBe(200);
+    expect(r.json.status).toBe("published");
+    const shown = (await t.get(`/prompts/${slug}`)).json.media;
+    expect(shown.kind).toBe("video");
+    expect(await missing()).not.toContain(url);
+
+    const unknown = await t.call("POST", "/internal/import/media", {
+      body: { sourceUrl: "https://www.reddit.com/r/x/comments/none/", media: [video] },
+    });
+    expect(unknown.status).toBe(404);
   });
 
   it("needs IMPORT_TOKEN when one is set", async () => {

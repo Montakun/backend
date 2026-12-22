@@ -25,6 +25,7 @@ export type ErrorCode =
   | "UNSAFE_MEDIA"
   | "CHAT_FULL"
   | "UPSTREAM_FAILED"
+  | "OVERLOADED"
   | "INTERNAL";
 
 /** Everything a request may use. Built once per process (or per test). */

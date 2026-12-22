@@ -79,7 +79,7 @@ describe("LLM check at publish time", () => {
     expect(e.json.status).toBe("pending_review");
   });
 
-  it("publishes normally when the checker is down", async () => {
+  it("publishes for an author with live prompts when the checker is down", async () => {
     failing = true;
     try {
       const r = await t.call("POST", "/prompts", {
@@ -90,6 +90,69 @@ describe("LLM check at publish time", () => {
     } finally {
       failing = false;
     }
+  });
+
+  it("holds a first post when the checker is down, and the job publishes or keeps it later", async () => {
+    await t.database.exec(
+      "insert into auth.users (id, email, raw_user_meta_data) values ('99999999-9999-4999-8999-999999999999', 'new@example.com', '{\"full_name\":\"Người mới\"}')",
+    );
+    const as = (
+      await t.db.select().from(s.profiles).where(eq(s.profiles.email, "new@example.com"))
+    )[0]!.handle;
+    const ids: string[] = [];
+    failing = true;
+    try {
+      for (const text of [
+        "Tóm tắt báo cáo sau thành 5 gạch đầu dòng, giữ nguyên mọi con số và nguồn trích dẫn.",
+        "mua ngay",
+      ]) {
+        const r = await t.call("POST", "/prompts", { as, body: appPrompt(text) });
+        expect(r.json.status).toBe("pending_review");
+        ids.push(r.json.id);
+      }
+      // Still down: nothing moves.
+      t.advance(3_600_000);
+      await t.call("POST", "/internal/cron/recheck-prompts");
+    } finally {
+      failing = false;
+    }
+    const status = async (id: string) =>
+      (await t.db.select().from(s.prompts).where(eq(s.prompts.id, id)))[0]!;
+    expect((await status(ids[0]!)).status).toBe("pending_review");
+
+    t.advance(3_600_000);
+    const job = await t.call("POST", "/internal/cron/recheck-prompts");
+    expect(job.status).toBe(200);
+    expect(await status(ids[0]!)).toMatchObject({ status: "published", moderationFlags: [] });
+    expect(await status(ids[1]!)).toMatchObject({
+      status: "pending_review",
+      moderationFlags: ["llm:invalid"],
+    });
+  });
+
+  it("takes a live prompt nobody checked to the review queue, but not one an admin approved", async () => {
+    const add = async (slug: string) =>
+      (
+        await t.database.query<{ id: string }>(
+          `insert into prompts (slug, author_id, kind, title, prompt_text, lang, model, status, published_at, created_at)
+           values ('${slug}', $1, 'agent', 'Thanks', 'thank you', 'en', 'Any LLM', 'published', now(), '2020-01-01')
+           returning id`,
+          [await userId("minhthu")],
+        )
+      )[0]!.id;
+    const live = await add("junk-live");
+    const approved = await add("junk-approved");
+    await t.db.insert(s.moderationActions).values({
+      actorId: await userId("admin"),
+      targetType: "prompt",
+      targetId: approved,
+      action: "approve",
+    });
+    await t.call("POST", "/internal/cron/recheck-prompts");
+    const status = async (id: string) =>
+      (await t.db.select().from(s.prompts).where(eq(s.prompts.id, id)))[0]!.status;
+    expect(await status(live)).toBe("pending_review");
+    expect(await status(approved)).toBe("published");
   });
 
   it("does not run for drafts", async () => {

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { body, noStore } from "../../http/helpers";
+import { limitRequest } from "../../http/limits";
 import type { AppEnv } from "../../http/types";
 import { ask, askSchema, askUsage } from "./service";
 
@@ -12,5 +13,6 @@ export const askRoutes = new Hono<AppEnv>()
   .post("/", async (c) => {
     noStore(c);
     const input = await body(c, askSchema);
+    await limitRequest(c, "ask", c.get("user"));
     return c.json(await ask(c.get("deps"), c.get("user"), input));
   });

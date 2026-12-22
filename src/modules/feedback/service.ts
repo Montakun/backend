@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { schema as s } from "../../db";
 import { decodeCursor, encodeCursor } from "../../http/helpers";
+import { limitAction } from "../../http/limits";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import type { JobResult } from "../credit";
 import { author } from "../prompts";
@@ -12,11 +13,6 @@ export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
 export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number];
 
 const HOUR = 3600_000;
-/** Per account. Every message may reach the owner's inbox. */
-const LIMITS = [
-  [5, HOUR],
-  [15, 24 * HOUR],
-] as const;
 /** Above this many messages mailed one by one within an hour, the rest go out as one digest. */
 const MAILS_PER_HOUR = 10;
 const DIGEST_SIZE = 50;
@@ -37,17 +33,7 @@ export async function createFeedback(
       reason: "abusive_language",
       words,
     });
-  for (const [limit, windowMs] of LIMITS) {
-    const r = await deps.rateLimiter.hit(`feedback:${windowMs}:${user.id}`, limit, windowMs);
-    if (!r.ok)
-      throw new ApiError(
-        429,
-        "RATE_LIMITED",
-        "Too much feedback at once, try again later",
-        undefined,
-        { "Retry-After": String(r.retryAfterS) },
-      );
-  }
+  await limitAction(deps, user.id, "feedback");
   const [row] = await deps.db
     .insert(s.feedback)
     .values({

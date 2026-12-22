@@ -43,6 +43,7 @@ import {
 } from "../modules/social";
 import { uploadRoutes } from "../modules/uploads";
 import { createStorage, type Storage } from "../storage";
+import { blockedAtEdge, edgeClientIp, ipBucket } from "./edge";
 import { clientIp } from "./helpers";
 import { errorWindow } from "./error-window";
 import { describeError } from "./log";
@@ -229,6 +230,7 @@ export function createApi(options: ApiOptions = {}) {
   /** Unexpected errors of the last 10 minutes; the uptime monitor reads the count in /health. */
   const errors = errorWindow(10 * 60_000, () => now().getTime());
   const startedAt = new Date().toISOString();
+  let inFlight = 0;
 
   /** JSON bodies are small; file bytes only go through the signed local upload route. */
   const jsonBodyLimit = bodyLimit({
@@ -253,6 +255,31 @@ export function createApi(options: ApiOptions = {}) {
         maxAge: 86_400,
       }),
     )
+    /** Cheap refusals first, before the body is read or the database is asked anything. */
+    .use(async (c, next) => {
+      if (blockedAtEdge(c, env))
+        return apiError(c, 403, "FORBIDDEN", "Use https://montakun.com to reach this API");
+      const health = c.req.path === "/api/health";
+      if (!health && inFlight >= env.MAX_IN_FLIGHT) {
+        c.header("Retry-After", "5");
+        return apiError(c, 503, "OVERLOADED", "Too busy right now, try again in a moment");
+      }
+      inFlight++;
+      try {
+        const ip = edgeClientIp(c, env);
+        if (ip) {
+          const { rateLimiter } = await deps();
+          const r = await rateLimiter.hit(`ip:${ipBucket(ip)}`, env.IP_LIMIT_PER_MINUTE, 60_000);
+          if (!r.ok) {
+            c.header("Retry-After", String(r.retryAfterS));
+            return apiError(c, 429, "RATE_LIMITED", "Too many requests, slow down");
+          }
+        }
+        await next();
+      } finally {
+        inFlight--;
+      }
+    })
     .use((c, next) =>
       c.req.path.startsWith("/api/uploads/local/")
         ? next()

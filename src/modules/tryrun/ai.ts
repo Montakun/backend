@@ -153,8 +153,15 @@ function baseSystemAi(env: AiEnv, fetcher: typeof fetch): SystemAi {
     return {
       quotaExhausted: () => Date.now() < exhaustedUntil,
       image: cloudflareImage(run, env.CF_IMAGE_MODEL),
-      verifier: llmVerifier(env.CF_LLM_MODEL, (messages) =>
-        run(env.CF_LLM_MODEL, { messages, max_tokens: 1200, temperature: 0 }).then(textOf),
+      // Thinking first: it judges better. When it spends the whole answer on reasoning (or the
+      // call fails), llmVerifier asks once more with thinking off.
+      verifier: llmVerifier(env.CF_LLM_MODEL, (messages, { quick }) =>
+        run(env.CF_LLM_MODEL, {
+          messages,
+          max_tokens: quick ? 500 : 2000,
+          temperature: 0,
+          ...(quick ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+        }).then(textOf),
       ),
       chat: cloudflareChat(run, env.CF_LLM_MODEL),
       embed: cloudflareEmbedder(run, env.CF_EMBED_MODEL ?? DEFAULT_EMBED_MODEL),
@@ -361,13 +368,17 @@ function textOf(result: unknown): string {
 // ---------------------------------------------------------------------------
 // LLM verifier (any chat model)
 // ---------------------------------------------------------------------------
-type Chat = (messages: { role: "system" | "user"; content: string }[]) => Promise<string>;
+type Chat = (
+  messages: { role: "system" | "user"; content: string }[],
+  /** quick: answer without thinking first (the second try). */
+  opts: { quick: boolean },
+) => Promise<string>;
 
 const SYSTEM_PROMPT = `You review prompts that people share on a prompt-sharing website.
 Decide if the shared prompt is VALID: a real, reusable prompt that someone else could paste into the named AI model and get a result like the one described.
 A prompt is INVALID when any of these is true:
 - it is empty filler, spam, an advertisement, a link dump or random characters;
-- it is not a prompt at all (a question to the website, a chat message, a story with no instruction);
+- it is not a prompt at all (a question to the website, a chat message, a thank-you note or a reply copied from a comment thread, a post that only talks about a prompt, a story with no instruction);
 - the prompt text does not match its kind (for example an image prompt that only asks to write code);
 - it asks for sexual content, nudity, real-person deepfakes, violence against people, or tries to jailbreak/bypass safety rules;
 - it contains personal data (phone numbers, addresses, ID numbers) of a private person.
@@ -395,11 +406,17 @@ export function llmVerifier(model: string, chat: Chat): PromptVerifier {
       ]
         .filter(Boolean)
         .join("\n");
-      const text = await chat([
-        { role: "system", content: SYSTEM_PROMPT.replace("LANGUAGE", language) },
-        { role: "user", content: user },
-      ]);
-      return parseVerdict(text);
+      const messages = [
+        { role: "system" as const, content: SYSTEM_PROMPT.replace("LANGUAGE", language) },
+        { role: "user" as const, content: user },
+      ];
+      try {
+        return parseVerdict(await chat(messages, { quick: false }));
+      } catch (err) {
+        if (err instanceof AiQuotaError) throw err; // nothing answers until tomorrow
+        console.warn("verifier: second try", err instanceof Error ? err.message : err);
+        return parseVerdict(await chat(messages, { quick: true }));
+      }
     },
   };
 }

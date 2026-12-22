@@ -20,6 +20,11 @@ const server = serve(
     console.log(`Montakun backend on http://localhost:${info.port}/api/health`);
   },
 );
+// A client that sends its request drop by drop must not hold a connection for minutes.
+if ("requestTimeout" in server) {
+  server.headersTimeout = 20_000;
+  server.requestTimeout = 60_000;
+}
 
 // docker stop / Ctrl-C: stop taking connections, close the database pool, then exit.
 for (const signal of ["SIGTERM", "SIGINT"] as const)

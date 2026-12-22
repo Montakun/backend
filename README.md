@@ -88,16 +88,24 @@ CRON_SECRET=<giá trị CRON_SECRET trong compose.yaml> scripts/smoke.sh
 - `dev` (mặc định khi chưa deploy): `/api/dev/sign-in`, `/api/dev/sign-out`, `/api/dev/users`. Khi `NODE_ENV=production` hoặc chạy trên Vercel (`VERCEL_ENV` là `production`/`preview`) backend từ chối khởi động ở chế độ này, trừ khi đặt `ALLOW_DEV_AUTH=1` (chỉ cho bản demo Docker) và `SESSION_SECRET` dài ít nhất 32 ký tự.
 - `supabase` (production): trình duyệt đăng nhập bằng Supabase Auth. Backend đọc cookie `sb-<ref>-auth-token` (kể cả dạng chia `.0`, `.1` và tiền tố `base64-`) mà frontend chuyển tiếp, hoặc header `Authorization: Bearer`. JWT được kiểm tra bằng `SUPABASE_JWT_SECRET` (HS256) hoặc JWKS của project (`NEXT_PUBLIC_SUPABASE_URL/auth/v1/.well-known/jwks.json`). Token phải có `aud=authenticated` và `iss=NEXT_PUBLIC_SUPABASE_URL/auth/v1`. Người dùng mới chưa có profile thì backend tạo. Handle công khai (`/u/<handle>`) lấy từ tên hiển thị, bỏ dấu (`Phúc Trần` → `phuctran`), không bao giờ lấy từ email; trùng thì thêm 4 số ngẫu nhiên.
 
+## Chống DDoS và spam
+
+- **Khóa cửa sau:** đặt `EDGE_SECRET` (từ 32 ký tự, `openssl rand -hex 32`) giống nhau ở website và backend. Khi đó backend chỉ trả lời website, trừ `/api/health` và `/api/internal/*` (đã có token riêng). **Đặt ở website và deploy website trước, rồi mới đặt ở Fly và chạy workflow `render-env`**; làm ngược lại thì website ngừng chạy. Muốn tắt: xóa biến ở backend trước.
+- **Giới hạn:** mỗi IP `IP_LIMIT_PER_MINUTE` request/phút (cần `EDGE_SECRET`), mỗi tài khoản `RATE_LIMIT_PER_MINUTE` lần ghi/phút, thêm hạn mức riêng cho bình luận, theo dõi, báo cáo, đăng bài, upload, gọi LLM (`src/http/limits.ts`). Quá `MAX_IN_FLIGHT` request cùng lúc thì trả 503 ngay.
+- **Spam:** LLM hệ thống chấm mọi bài. Bài nhập tự động chỉ lên khi được chấm hợp lệ. Bài của người dùng bị chấm sai thì vào hàng chờ duyệt; nếu LLM lỗi thì tài khoản chưa có bài nào phải chờ job `recheck-prompts`.
+- **Database:** trình duyệt chỉ dùng Supabase để đăng nhập; vai trò `anon` và `authenticated` không có quyền gì trên bảng và hàm.
+
 ## Cron
 
 Ba job chạy định kỳ, gọi bằng `POST` (hoặc `GET` cho Vercel Cron) với `Authorization: Bearer $CRON_SECRET`. Chạy lại bao nhiêu lần cũng không tạo thêm dòng Credit.
 
-| Đường dẫn                             | Việc                                                                                      |
-| ------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `/api/internal/cron/score-likes`      | Chấm trọng số các like chưa chấm (core `likeWeight`), cộng vào điểm like hợp lệ của phiếu |
-| `/api/internal/cron/award-milestones` | Phiếu vượt mốc 50/200/1000 like hợp lệ → Credit pending, giữ 14 ngày, trần tháng          |
-| `/api/internal/cron/release-credit`   | Credit pending quá hạn giữ → available, báo cho người nhận                                |
-| `/api/internal/cron/all`              | Cả ba theo thứ tự (local, Docker)                                                         |
+| Đường dẫn                             | Việc                                                                                                                            |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `/api/internal/cron/score-likes`      | Chấm trọng số các like chưa chấm (core `likeWeight`), cộng vào điểm like hợp lệ của phiếu                                       |
+| `/api/internal/cron/award-milestones` | Phiếu vượt mốc 50/200/1000 like hợp lệ → Credit pending, giữ 14 ngày, trần tháng                                                |
+| `/api/internal/cron/release-credit`   | Credit pending quá hạn giữ → available, báo cho người nhận                                                                      |
+| `/api/internal/cron/all`              | Cả ba theo thứ tự (local, Docker)                                                                                               |
+| `/api/internal/cron/recheck-prompts`  | LLM chấm các bài chưa có kết quả (lỗi, hết lượt miễn phí): đúng thì đăng, sai thì đưa vào hàng chờ duyệt. Không nằm trong `all` |
 
 Không đặt `CRON_SECRET` thì cron chỉ chạy được khi `AUTH_MODE=dev` trên máy chưa deploy (local, test); bản demo chạy `NODE_ENV=production` vẫn phải có `CRON_SECRET`. Seed có sẵn việc cho cả ba job: thử `pnpm cron` rồi xem ví của `minhthu`.
 
@@ -113,6 +121,8 @@ Mỗi phiếu nhập vào được LLM hệ thống (model verify) đọc trư�
 | `POST /api/internal/import/uploads`       | URL PUT ký sẵn (R2) cho media, chủ sở hữu là tài khoản curator                                                                              |
 | `POST /api/internal/import/prompts`       | Tạo phiếu (tối đa 50/lần), qua kiểm duyệt tự động; `status: "pending_review"` để admin duyệt trước                                          |
 | `POST /api/internal/import/check-prompts` | Kiểm tra thử (tối đa 25/lần): LLM hệ thống chấm hợp lệ/không, prompt ảnh có `generate` thì tạo 1 ảnh bằng model "Chạy thử"; không lưu phiếu |
+| `GET /api/internal/import/missing-videos` | Bài video mới chỉ có ảnh xem trước, để pipeline tải lại video thật                                                                          |
+| `POST /api/internal/import/media`         | Thay file của một bài đã nhập (tìm theo `source_url`), chạy lại kiểm duyệt tự động                                                          |
 
 - Mọi phiếu nhập đứng tên tài khoản `IMPORT_AUTHOR_HANDLE` (mặc định `montakun_curator`), license `custom`, và giữ nguồn gốc ở `source_platform`, `source_url`, `source_author`, `source_posted_at`. API chi tiết phiếu trả thêm `source` để trang hiển thị tác giả gốc.
 - Tài khoản curator được tạo ở lần nhập đầu: trên Supabase qua admin API (cần `SUPABASE_SERVICE_ROLE_KEY`), local thì chèn thẳng `auth.users`.

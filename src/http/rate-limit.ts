@@ -1,6 +1,6 @@
 /**
- * Mutation rate limiting (SRS §8: per user, Upstash in production).
- * In memory by default (one process: dev, Docker, tests); Upstash REST when configured.
+ * Request and action limits (SRS §8). In memory by default (one process: dev, Docker, tests,
+ * Render); Upstash REST when configured, which also shares the counters between hosts.
  */
 export interface RateLimitResult {
   ok: boolean;
@@ -10,20 +10,33 @@ export interface RateLimiter {
   hit(key: string, limit: number, windowMs: number): Promise<RateLimitResult>;
 }
 
-/** Sliding window log per key. */
+const MAX_KEYS = 50_000;
+
+/**
+ * One counter per key; its window starts at the first hit. A flood costs a few bytes per caller,
+ * never a list of every request.
+ */
 export function memoryRateLimiter(now: () => number = Date.now): RateLimiter {
-  const hits = new Map<string, number[]>();
+  const counters = new Map<string, { n: number; resetAt: number }>();
+  const makeRoom = (t: number) => {
+    for (const [k, v] of counters) if (v.resetAt <= t) counters.delete(k);
+    // Still full of live windows: forget the oldest ones.
+    const excess = counters.size - MAX_KEYS * 0.8;
+    if (excess > 0) for (const k of [...counters.keys()].slice(0, excess)) counters.delete(k);
+  };
   return {
     async hit(key, limit, windowMs) {
       const t = now();
-      const list = (hits.get(key) ?? []).filter((x) => x > t - windowMs);
-      if (list.length >= limit) {
-        hits.set(key, list);
-        return { ok: false, retryAfterS: Math.max(1, Math.ceil((list[0]! + windowMs - t) / 1000)) };
+      const c = counters.get(key);
+      if (!c || c.resetAt <= t) {
+        counters.delete(key);
+        if (counters.size >= MAX_KEYS) makeRoom(t);
+        counters.set(key, { n: 1, resetAt: t + windowMs });
+        return { ok: true, retryAfterS: 0 };
       }
-      list.push(t);
-      hits.set(key, list);
-      if (hits.size > 50_000) for (const k of [...hits.keys()].slice(0, 10_000)) hits.delete(k);
+      if (c.n >= limit)
+        return { ok: false, retryAfterS: Math.max(1, Math.ceil((c.resetAt - t) / 1000)) };
+      c.n += 1;
       return { ok: true, retryAfterS: 0 };
     },
   };
