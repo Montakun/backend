@@ -42,7 +42,8 @@ import { createSkill, skillTypeOut, newSkillSchema, type SkillChip } from "./ski
 export const feedQuerySchema = z.object({
   tab: z.enum(["new", "mix", "top-week", "following"]).default("new"),
   kind: promptKindSchema.optional(),
-  model: z.string().trim().min(1).max(80).optional(),
+  /** ?model=a&model=b: prompts made with any of them. */
+  model: z.array(z.string().trim().min(1).max(80)).max(30).optional(),
   lang: promptLangSchema.optional(),
   q: z.string().trim().max(200).optional(),
   cursor: z.string().max(500).optional(),
@@ -62,6 +63,27 @@ export function toTsQuery(q: string): string | null {
   return words?.length ? words.map((w) => `${w}:*`).join(" & ") : null;
 }
 
+/** The prompt number in "#476" or "476"; `only` when the "#" says a number is all they want. */
+export function promptNumberIn(q: string): { serial: number; only: boolean } | null {
+  const m = /^(#?)\s*(\d{1,9})$/.exec(q.trim());
+  return m ? { serial: Number(m[2]), only: m[1] === "#" } : null;
+}
+
+/** The search box: a prompt number, the words of the prompt, or the name of its author. */
+function searchCond(q: string): SQL | undefined {
+  const number = promptNumberIn(q);
+  const byNumber = number ? eq(s.prompts.serial, number.serial) : undefined;
+  if (number?.only) return byNumber;
+  const ts = toTsQuery(q);
+  if (!ts) return undefined;
+  return or(
+    byNumber,
+    sql`${s.prompts.searchTsv} @@ to_tsquery('simple', ${ts})`,
+    sql`${s.prompts.authorId} in (select id from profiles
+      where to_tsvector('simple', extensions.unaccent(display_name || ' ' || handle)) @@ to_tsquery('simple', ${ts}))`,
+  );
+}
+
 const weekScore = (since: Date) =>
   sql<string>`coalesce((select round(sum(l.weight)::numeric, 4) from likes l
     where l.prompt_id = ${s.prompts.id} and l.weight is not null
@@ -72,10 +94,16 @@ export function filterConds(q: FeedQuery): SQL[] {
   const conds: SQL[] = [isPublic()];
   if (q.kind) conds.push(eq(s.prompts.kind, q.kind));
   if (q.lang) conds.push(eq(s.prompts.lang, q.lang));
-  if (q.model) conds.push(sql`lower(${s.prompts.model}) = lower(${q.model})`);
+  if (q.model?.length)
+    conds.push(
+      inArray(
+        sql`lower(${s.prompts.model})`,
+        q.model.map((m) => m.toLowerCase()),
+      ),
+    );
   if (q.q) {
-    const ts = toTsQuery(q.q);
-    if (ts) conds.push(sql`${s.prompts.searchTsv} @@ to_tsquery('simple', ${ts})`);
+    const cond = searchCond(q.q);
+    if (cond) conds.push(cond);
   }
   return conds;
 }

@@ -36,8 +36,10 @@ export async function body<T extends z.ZodType>(c: Ctx, schema: T): Promise<z.in
   return parsed.data;
 }
 
-export function query<T extends z.ZodType>(c: Ctx, schema: T): z.infer<T> {
-  const parsed = schema.safeParse(c.req.query());
+/** Reads the query string; the keys in `lists` may repeat (?model=a&model=b) and become arrays. */
+export function query<T extends z.ZodType>(c: Ctx, schema: T, lists: string[] = []): z.infer<T> {
+  const many = Object.fromEntries(lists.map((k) => [k, c.req.queries(k)]));
+  const parsed = schema.safeParse({ ...c.req.query(), ...many });
   if (!parsed.success) invalid(parsed.error, "query");
   return parsed.data;
 }
