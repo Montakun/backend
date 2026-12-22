@@ -4,6 +4,7 @@ import type { Database, Db } from "../db";
 import type { BackendEnv } from "../env";
 import type { Storage } from "../storage";
 import type { Authenticator } from "../auth";
+import type { AdminMailer } from "./mailer";
 import type { RateLimiter } from "./rate-limit";
 import type { TurnstileVerifier } from "./turnstile";
 import type { ContentModerator } from "../modules/moderation";
@@ -43,6 +44,8 @@ export interface AppDeps {
   ai: SystemAi;
   /** Video model for "Try it" on video prompts (VIDEO_PROVIDER). */
   video: VideoProvider;
+  /** E-mail to the site owner (feedback). */
+  mailer: AdminMailer;
 }
 
 /** The signed-in person as the backend sees them (never sent as is). */

@@ -120,6 +120,17 @@ const schema = z
       .string()
       .default("https://montakun.com,https://www.montakun.com")
       .transform((v) => v.split(",").flatMap((o) => o.trim().replace(/\/+$/, "") || [])),
+    /** Public address of the website, for links in e-mails to the owner. */
+    SITE_URL: z
+      .url()
+      .default("https://montakun.com")
+      .transform((v) => v.replace(/\/+$/, "")),
+    /** Where feedback is e-mailed: a verified destination address on Cloudflare. Unset = no mail. */
+    FEEDBACK_EMAIL_TO: optionalString,
+    /** Sender address, on a domain set up for Cloudflare Email. */
+    FEEDBACK_EMAIL_FROM: z.string().default("alerts@montakun.com"),
+    /** Cloudflare API token that may send e-mail; CF_AI_TOKEN is used when unset. */
+    CF_EMAIL_TOKEN: optionalString,
     TURNSTILE_SECRET_KEY: optionalString,
     UPSTASH_REDIS_REST_URL: optionalString,
     UPSTASH_REDIS_REST_TOKEN: optionalString,

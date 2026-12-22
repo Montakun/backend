@@ -12,6 +12,7 @@ import { backendEnv, type BackendEnv } from "../env";
 import { accountRoutes, devRoutes, loadSessionUser } from "../modules/accounts";
 import { askRoutes } from "../modules/ask";
 import { creditRoutes, cronRoutes } from "../modules/credit";
+import { adminFeedbackRoutes, feedbackRoutes } from "../modules/feedback";
 import { importRoutes } from "../modules/imports";
 import {
   adminRoutes,
@@ -45,6 +46,7 @@ import { createStorage, type Storage } from "../storage";
 import { clientIp } from "./helpers";
 import { errorWindow } from "./error-window";
 import { describeError } from "./log";
+import { adminMailer, type AdminMailer } from "./mailer";
 import { memoryRateLimiter, upstashRateLimiter, type RateLimiter } from "./rate-limit";
 import { turnstileVerifier, type TurnstileVerifier } from "./turnstile";
 import { ApiError, apiError, type AppDeps, type AppEnv } from "./types";
@@ -188,6 +190,7 @@ export interface ApiOptions {
   imageCheck?: (bytes: Uint8Array) => Promise<string[]>;
   ai?: SystemAi;
   video?: VideoProvider;
+  mailer?: AdminMailer;
 }
 
 /**
@@ -219,6 +222,7 @@ export function createApi(options: ApiOptions = {}) {
         imageCheck: options.imageCheck ?? imageChecker(env),
         ai: options.ai ?? createSystemAi(env),
         video: options.video ?? getVideoProvider(env.VIDEO_PROVIDER),
+        mailer: options.mailer ?? adminMailer(env),
       };
     })());
 
@@ -319,6 +323,8 @@ export function createApi(options: ApiOptions = {}) {
     .route("/notifications", notificationRoutes)
     .route("/credit", creditRoutes)
     .route("/uploads", uploadRoutes)
+    .route("/feedback", feedbackRoutes)
+    .route("/admin/feedback", adminFeedbackRoutes)
     .route("/admin", adminRoutes)
     .route("/internal/cron", cronRoutes)
     .route("/internal/import", importRoutes)
