@@ -12,6 +12,7 @@ import {
   requireUser,
   uuidParam,
 } from "../../http/helpers";
+import { limitRequest } from "../../http/limits";
 import { ApiError, type AppEnv } from "../../http/types";
 import { LIMITS } from "../../shared/core";
 import { cardPage, listSkills, publicCard, skillsQuery } from "../prompts";
@@ -59,6 +60,7 @@ export const promptSocialRoutes = new Hono<AppEnv>()
       }),
     );
     await requireTurnstile(c, input.turnstileToken);
+    await limitRequest(c, "comment", user);
     return c.json(await addComment(c.get("deps"), user, uuidParam(c), input.body), 201);
   });
 
@@ -117,6 +119,7 @@ export const userRoutes = new Hono<AppEnv>()
   })
   .post("/:handle/follow", async (c) => {
     const user = requireUser(c);
+    await limitRequest(c, "follow", user);
     return c.json(await toggleFollow(c.get("deps"), user, c.req.param("handle")));
   });
 

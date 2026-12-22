@@ -1,5 +1,6 @@
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { z } from "zod";
+import { edgeClientIp, ipBucket } from "./edge";
 import { ApiError, type Ctx, type SessionUser } from "./types";
 
 /** 401 when anonymous, 403 when banned. */
@@ -108,9 +109,16 @@ export function toPage<R, T>(
  * TRUST_PROXY is on (default on Vercel and Fly.io); otherwise anyone could forge a fresh
  * bucket per request, so we use the socket address. On Fly.io only Fly-Client-IP is read:
  * Fly Proxy appends to X-Forwarded-For, so its first hop is whatever the client sent.
+ * A call from the website with EDGE_SECRET names the visitor itself, on every host.
  */
 export function clientIp(c: Ctx): string {
+  return ipBucket(rawClientIp(c));
+}
+
+function rawClientIp(c: Ctx): string {
   const env = c.get("deps").env;
+  const visitor = edgeClientIp(c, env);
+  if (visitor) return visitor;
   if (env.trustProxy && env.onFly) {
     const fly = c.req.header("fly-client-ip")?.trim();
     if (fly) return fly;

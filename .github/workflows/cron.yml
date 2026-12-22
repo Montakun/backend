@@ -55,3 +55,10 @@ jobs:
           curl -fsS --retry 2 --retry-delay 15 --max-time 110 \
             -X POST -H "Authorization: Bearer $CRON_SECRET" "$BACKEND/api/internal/cron/embed"
           echo
+      - name: Check prompts the system LLM has not judged yet
+        # Holds the ones it calls invalid and publishes the held ones it calls valid.
+        continue-on-error: true
+        run: |
+          curl -fsS --max-time 110 \
+            -X POST -H "Authorization: Bearer $CRON_SECRET" "$BACKEND/api/internal/cron/recheck-prompts"
+          echo

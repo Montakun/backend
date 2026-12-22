@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   body,
   cacheFor,
+  clientIp,
   noStore,
   pageQuery,
   query,
@@ -10,6 +11,7 @@ import {
   requireUser,
   uuidParam,
 } from "../../http/helpers";
+import { limitRequest } from "../../http/limits";
 import { ApiError, type AppEnv } from "../../http/types";
 import { publicCard } from "./cards";
 import {
@@ -22,6 +24,7 @@ import {
   feedQuerySchema,
   latestSerial,
   models,
+  findPublicPrompt,
   recordCopy,
   updatePrompt,
   updatePromptSchema,
@@ -66,6 +69,7 @@ export const promptRoutes = new Hono<AppEnv>()
     const user = requireUser(c);
     const input = await body(c, createPromptSchema);
     await requireTurnstile(c, input.turnstileToken);
+    await limitRequest(c, "create", user);
     return c.json(await createPrompt(c.get("deps"), user, input), 201);
   })
   .patch("/:id", async (c) => {
@@ -82,7 +86,14 @@ export const promptRoutes = new Hono<AppEnv>()
   /** POST /api/prompts/:id/copy: counts a copy; anonymous allowed. */
   .post("/:id/copy", async (c) => {
     await body(c, z.object({ translated: z.boolean().optional() }));
-    await recordCopy(c.get("deps"), uuidParam(c));
+    const deps = c.get("deps");
+    const id = uuidParam(c);
+    // Once an hour per visitor and ticket, so a script cannot push the number up.
+    const who = c.get("user")?.id ?? `ip:${clientIp(c)}`;
+    const first = await deps.rateLimiter.hit(`copy:${id}:${who}`, 1, 3_600_000);
+    if (first.ok) await recordCopy(deps, id);
+    else if (!(await findPublicPrompt(deps.db, id)))
+      throw new ApiError(404, "NOT_FOUND", "No such ticket");
     return c.body(null, 204);
   });
 
@@ -121,6 +132,7 @@ export const skillRoutes = new Hono<AppEnv>()
     const user = requireUser(c);
     const deps = c.get("deps");
     const input = await body(c, newSkillSchema);
+    await limitRequest(c, "skill", user);
     const row = await createSkill(deps, deps.db as Db, user, input);
     return c.json(await skillById(deps, row.id), 201);
   });

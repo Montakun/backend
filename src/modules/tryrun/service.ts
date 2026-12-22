@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gte, sql } from "drizzle-orm";
 import { schema as s } from "../../db";
+import { limitAction } from "../../http/limits";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { refundCredit, rewardVerifiedShare, spendCredit } from "../credit";
 import { canSee } from "../prompts";
@@ -204,6 +205,7 @@ export async function verifyPrompt(deps: AppDeps, user: SessionUser, promptId: s
   const last = await latestVerification(deps, p.id);
   if (last && last.verdict !== "error" && last.promptUpdatedAt.getTime() === p.updatedAt.getTime())
     return { verification: publicVerification(last), cached: true };
+  await limitAction(deps, user.id, "llm");
 
   const tags = await deps.db
     .select({ name: s.tags.name })

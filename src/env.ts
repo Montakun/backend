@@ -121,10 +121,23 @@ const schema = z
       .default("https://montakun.com,https://www.montakun.com")
       .transform((v) => v.split(",").flatMap((o) => o.trim().replace(/\/+$/, "") || [])),
     TURNSTILE_SECRET_KEY: optionalString,
+    /**
+     * Shared with the website (same name there). Set: only the website may call this API, except
+     * /api/health and /api/internal/*. Set it on the website first (src/http/edge.ts).
+     */
+    EDGE_SECRET: z
+      .string()
+      .min(32)
+      .optional()
+      .or(z.literal("").transform(() => undefined)),
     UPSTASH_REDIS_REST_URL: optionalString,
     UPSTASH_REDIS_REST_TOKEN: optionalString,
     /** Mutations per viewer (or IP) per minute. */
     RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(120),
+    /** All requests per visitor address per minute, reads included (needs EDGE_SECRET). */
+    IP_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(600),
+    /** Requests worked on at the same time; more get 503 at once instead of slowing everybody. */
+    MAX_IN_FLIGHT: z.coerce.number().int().positive().default(150),
     R2_ACCOUNT_ID: optionalString,
     R2_ACCESS_KEY_ID: optionalString,
     R2_SECRET_ACCESS_KEY: optionalString,

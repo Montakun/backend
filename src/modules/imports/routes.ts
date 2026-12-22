@@ -9,6 +9,9 @@ import {
   importPrompts,
   importPromptsSchema,
   knownItems,
+  missingVideos,
+  replaceMedia,
+  replaceMediaSchema,
   signImportUploads,
   uploadsSchema,
 } from "./service";
@@ -47,6 +50,12 @@ export const importRoutes = new Hono<AppEnv>()
   /** POST /check-prompts: system LLM verdict (and an image for image prompts), nothing saved. */
   .post("/check-prompts", async (c) =>
     c.json(await checkPrompts(c.get("deps"), await body(c, checkPromptsSchema))),
+  )
+  /** GET /missing-videos: video tickets that only have a preview picture. */
+  .get("/missing-videos", async (c) => c.json(await missingVideos(c.get("deps"))))
+  /** POST /media: replace the files of one imported ticket (found by its source URL). */
+  .post("/media", async (c) =>
+    c.json(await replaceMedia(c.get("deps"), await body(c, replaceMediaSchema))),
   )
   /** POST /prompts: create and publish; duplicates are reported, not errors. */
   .post("/prompts", async (c) =>
