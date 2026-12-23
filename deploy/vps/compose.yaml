@@ -1,0 +1,55 @@
+# Production on one small VPS (2 GB RAM is the minimum): website + backend behind a Cloudflare Tunnel.
+# The database (Supabase) and media (R2) stay outside, so this machine keeps no data of its own.
+#
+# No port is published: visitors only come in through cloudflared, which dials out to Cloudflare.
+# setup.sh copies this file to /opt/montakun; deploy.sh there fills .env (tags) and the *.env files.
+name: montakun
+
+x-common: &common
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+services:
+  frontend:
+    <<: *common
+    image: ghcr.io/montakun/frontend-prompts:${FRONTEND_TAG:-unset}
+    env_file:
+      - { path: frontend.env, format: raw }
+      # Optional settings typed by hand, such as CONTACT_EMAIL.
+      - { path: frontend.extra.env, format: raw, required: false }
+    environment:
+      BACKEND_URL: http://backend:4000
+      # Same database. Takes over by itself while the backend here restarts or is down.
+      BACKEND_FALLBACK_URL: https://montakun-backend.onrender.com
+      # Every request comes through the tunnel, so CF-Connecting-IP is the visitor's address.
+      TRUST_CF_CONNECTING_IP: "1"
+      # Without a limit the heap grew past 1 GB under load; with it the process stays near 400 MB.
+      NODE_OPTIONS: --max-old-space-size=512
+    mem_limit: 1g
+
+  backend:
+    <<: *common
+    image: ghcr.io/montakun/backend:${BACKEND_TAG:-unset}
+    env_file:
+      - { path: backend.env, format: raw }
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "4000"
+      AUTH_MODE: supabase
+      DB_MIGRATE: "1"
+      SEED: "0"
+      # Only the website reaches it, and it names the visitor itself (EDGE_SECRET).
+      TRUST_PROXY: "0"
+    mem_limit: 1200m
+
+  tunnel:
+    <<: *common
+    image: cloudflare/cloudflared:2026.12.2
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    mem_limit: 256m

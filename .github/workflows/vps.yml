@@ -1,0 +1,55 @@
+name: VPS (production)
+
+# Runs a published backend release on the VPS (deploy/vps). ci.yml calls it for every v* tag. By hand:
+# Actions → VPS (production) → Run workflow, for the first deploy, a rollback, or to copy changed
+# settings from Fly.io. Off until the repository variable VPS_ENABLED is 1.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag already on GHCR (empty: only copy the settings)"
+        required: false
+      settings:
+        description: "Copy the settings from Fly.io first"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  deploy:
+    name: Deploy to the VPS
+    if: vars.VPS_ENABLED == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    concurrency:
+      group: vps-production
+      cancel-in-progress: false
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        if: inputs.settings
+      - name: Settings from Fly.io
+        if: inputs.settings
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FLY_APP: ${{ vars.FLY_APP }}
+        run: scripts/vps-deploy.sh env
+      - name: Run the release
+        if: inputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/vps-deploy.sh backend "$TAG"
