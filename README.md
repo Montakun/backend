@@ -83,6 +83,10 @@ CRON_SECRET=<giá trị CRON_SECRET trong compose.yaml> scripts/smoke.sh
 - Admin production: sau khi đăng nhập Google lần đầu, chạy trong Supabase SQL Editor `update public.profiles set role = 'admin' where email = '<gmail>';`.
 - Backend kết nối bằng chủ database nên tự kiểm tra quyền trong service; RLS là lớp bảo vệ thứ hai cho ai truy cập thẳng bằng Supabase client.
 
+## Bài Blog của đội Montakun
+
+Mỗi file `content/blog/<slug>.md` là một bài: phần đầu có `title`, `lang` (`vi`/`en`), `tags`, bên dưới là Markdown. Backend khởi động với `DB_MIGRATE=1` thì đăng những bài database chưa từng có, đứng tên `IMPORT_AUTHOR_HANDLE`; seed local đăng dưới tên `admin`. Bài đã đăng thì không bị đụng tới nữa, kể cả khi admin đã ẩn hay xóa, nên sửa file không làm đổi bài đang hiển thị. LLM không chấm các bài này: chúng được đọc trong pull request.
+
 ## Đăng nhập (`AUTH_MODE`)
 
 - `dev` (mặc định khi chưa deploy): `/api/dev/sign-in`, `/api/dev/sign-out`, `/api/dev/users`. Khi `NODE_ENV=production` hoặc chạy trên Vercel (`VERCEL_ENV` là `production`/`preview`) backend từ chối khởi động ở chế độ này, trừ khi đặt `ALLOW_DEV_AUTH=1` (chỉ cho bản demo Docker) và `SESSION_SECRET` dài ít nhất 32 ký tự.

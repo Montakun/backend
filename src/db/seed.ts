@@ -16,10 +16,12 @@ import {
   slugify,
   type SeedRow,
 } from "./seed-data";
+import { publishTeamPosts } from "./team-posts";
 
 /**
  * Demo and test data (ADR 0003 §4): the 15 seed tickets, their creators, an admin, a fresh
- * account, skills, tags, comments, follows, likes, saves, reports, notifications and Credit rows.
+ * account, skills, tags, comments, follows, likes, saves, reports, notifications, blog
+ * posts and Credit rows.
  * Everything is placed relative to `now`, so tests that pass a fixed date are deterministic.
  *
  * The cron jobs have work right after seeding:
@@ -512,5 +514,6 @@ export async function seedDatabase(db: Db, now = new Date()): Promise<boolean> {
       createdAt: ago(15 * DAY),
     },
   ]);
+  await publishTeamPosts(db, SEED_ADMIN_HANDLE, ago(2 * DAY));
   return true;
 }
