@@ -13,6 +13,7 @@ import {
 } from "../../http/helpers";
 import { limitRequest } from "../../http/limits";
 import type { AppEnv } from "../../http/types";
+import { promptLangSchema } from "../../shared/core";
 import { REPORT_REASONS } from "../moderation";
 import {
   adminArticles,
@@ -38,6 +39,8 @@ export const articleRoutes = new Hono<AppEnv>()
       z.object({
         author: z.string().max(40).optional(),
         tag: z.string().trim().max(32).optional(),
+        /** The reader's language: a post that has a version in it comes in that version. */
+        locale: promptLangSchema.optional(),
         ...pageQuery,
       }),
     );
@@ -57,7 +60,8 @@ export const articleRoutes = new Hono<AppEnv>()
     return c.json(await myWaitingArticles(c.get("deps"), user));
   })
   .get("/:slug", async (c) => {
-    const a = await articleBySlug(c.get("deps"), c.get("user"), c.req.param("slug"));
+    const { locale } = query(c, z.object({ locale: promptLangSchema.optional() }));
+    const a = await articleBySlug(c.get("deps"), c.get("user"), c.req.param("slug"), locale);
     if (a.status === "published") cacheFor(c);
     else noStore(c);
     return c.json(a);

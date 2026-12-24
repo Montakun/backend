@@ -6,7 +6,7 @@ import { slugify } from "../../db/seed-data";
 import { decodeCursor, encodeCursor } from "../../http/helpers";
 import { limitAction } from "../../http/limits";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
-import { detectPromptLang, promptLangSchema } from "../../shared/core";
+import { detectPromptLang, promptLangSchema, type PromptLang } from "../../shared/core";
 import { logModerationAction, type ReportReason } from "../moderation";
 import { author } from "../prompts";
 import { loadSettings } from "../settings";
@@ -72,6 +72,12 @@ type Row = {
   avatarUrl: string | null;
 };
 
+/** The row with its text in `locale` when the post has it, else as it was written. */
+const inLocale = (r: Row, locale?: PromptLang): Row =>
+  locale && locale !== r.a.lang && r.a.translation
+    ? { ...r, a: { ...r.a, ...r.a.translation, lang: locale } }
+    : r;
+
 const item = (r: Row) => ({
   id: r.a.id,
   slug: r.a.slug,
@@ -117,7 +123,7 @@ async function page(deps: AppDeps, where: SQL, q: { cursor?: string; limit: numb
 
 export async function listArticles(
   deps: AppDeps,
-  q: { author?: string; tag?: string; cursor?: string; limit: number },
+  q: { author?: string; tag?: string; locale?: PromptLang; cursor?: string; limit: number },
 ) {
   const { rows, nextCursor } = await page(
     deps,
@@ -128,7 +134,7 @@ export async function listArticles(
     )!,
     q,
   );
-  return { items: rows.map(item), nextCursor };
+  return { items: rows.map((r) => item(inLocale(r, q.locale))), nextCursor };
 }
 
 /** The viewer's own posts that are not live, so they can follow the review. */
@@ -142,9 +148,14 @@ export async function myWaitingArticles(deps: AppDeps, viewer: SessionUser) {
 }
 
 /** One post. Those not live: only for their author and the admins, with the check's reasons. */
-export async function articleBySlug(deps: AppDeps, viewer: SessionUser | null, slug: string) {
+export async function articleBySlug(
+  deps: AppDeps,
+  viewer: SessionUser | null,
+  slug: string,
+  locale?: PromptLang,
+) {
   const { rows } = await page(deps, eq(s.articles.slug, slug), { limit: 1 });
-  const r = rows[0];
+  const r = rows[0] && inLocale(rows[0], locale);
   const inside = !!r && (viewer?.id === r.a.authorId || viewer?.role === "admin");
   if (!r || (r.a.status !== "published" && !inside))
     throw new ApiError(404, "NOT_FOUND", "No such post");
@@ -235,6 +246,8 @@ export async function updateArticle(
       .update(s.articles)
       .set({
         ...text,
+        // A translation of the old text would now say something else.
+        ...(text.title !== a.title || text.body !== a.body ? { translation: null } : {}),
         status: o.status,
         moderationFlags: o.flags,
         check: o.check,

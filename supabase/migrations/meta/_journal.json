@@ -71,6 +71,13 @@
       "when": 1797928603117,
       "tag": "20261222130000_articles",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798093371189,
+      "tag": "20261224062251_article_translation",
+      "breakpoints": true
     }
   ]
 }

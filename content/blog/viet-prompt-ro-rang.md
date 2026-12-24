@@ -1,7 +1,7 @@
 ---
 title: Viết prompt rõ ràng: năm thứ nên có trước khi bấm gửi
 lang: vi
-tags: prompt, người-mới
+tags: prompt
 ---
 
 Một phép thử nhanh: đưa prompt cho một người bạn không biết gì về việc bạn đang làm. Nếu họ phải hỏi lại, AI cũng sẽ phải đoán. Tài liệu của Anthropic gợi ý đúng phép thử này, và nó dùng được với hầu hết các model.

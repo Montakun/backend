@@ -11,6 +11,12 @@ export interface ArticleCheck {
   model: string;
 }
 
+/** The same post in the site's other language. */
+export interface ArticleTranslation {
+  title: string;
+  body: string;
+}
+
 /** Blog posts: what members think about and learn from working with AI. The body is Markdown. */
 export const articles = pgTable(
   "articles",
@@ -23,6 +29,8 @@ export const articles = pgTable(
     title: text("title").notNull(),
     body: text("body").notNull(),
     lang: promptLang("lang").notNull(),
+    /** The post in the other language (vi for an en post, and the reverse); null = none. */
+    translation: jsonb("translation").$type<ArticleTranslation>(),
     tags: text("tags")
       .array()
       .notNull()
