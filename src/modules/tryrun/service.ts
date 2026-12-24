@@ -3,8 +3,9 @@ import { schema as s } from "../../db";
 import { limitAction } from "../../http/limits";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { refundCredit, rewardVerifiedShare, spendCredit } from "../credit";
-import { canSee, sharedSkill } from "../prompts";
+import { canSee, fillPurpose, sharedSkill } from "../prompts";
 import type { Aspect } from "../video";
+import type { VerifyResult } from "./ai";
 
 const DAY = 86_400_000;
 
@@ -214,7 +215,7 @@ export async function verifyPrompt(deps: AppDeps, user: SessionUser, promptId: s
     .where(eq(s.promptTags.promptId, p.id))
     .orderBy(asc(s.tags.name));
   const started = Date.now();
-  let result: { verdict: "valid" | "invalid" | "error"; reasons: string[]; summary: string };
+  let result: Omit<VerifyResult, "verdict"> & { verdict: VerifyResult["verdict"] | "error" };
   try {
     result = await deps.ai.verifier.verify({
       kind: p.kind,
@@ -224,6 +225,7 @@ export async function verifyPrompt(deps: AppDeps, user: SessionUser, promptId: s
       negativePrompt: p.negativePrompt,
       model: p.model,
       tags: tags.map((t) => t.name),
+      purpose: p.purpose[p.lang],
       skill: await sharedSkill(deps, p.id, p.authorId),
     });
   } catch (err) {
@@ -239,6 +241,14 @@ export async function verifyPrompt(deps: AppDeps, user: SessionUser, promptId: s
       summary: "",
     };
   }
+  let promptUpdatedAt = p.updatedAt;
+  if (result.verdict === "valid" && result.purpose) {
+    await fillPurpose(deps.db, p.id, result.purpose);
+    // Our own update moved updated_at; an edit made while the LLM was reading must still count.
+    const [after] = await deps.db.select().from(s.prompts).where(eq(s.prompts.id, p.id));
+    if (after && after.promptText === p.promptText && after.title === p.title)
+      promptUpdatedAt = after.updatedAt;
+  }
   const [v] = await deps.db
     .insert(s.promptVerifications)
     .values({
@@ -248,7 +258,7 @@ export async function verifyPrompt(deps: AppDeps, user: SessionUser, promptId: s
       reasons: result.reasons,
       summary: result.summary,
       model: deps.ai.verifier.model,
-      promptUpdatedAt: p.updatedAt,
+      promptUpdatedAt,
       latencyMs: Date.now() - started,
       createdAt: deps.now(),
     })

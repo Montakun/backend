@@ -130,6 +130,14 @@ describe("llm verifier", () => {
     expect(() => parseVerdict("I think it is fine")).toThrow();
   });
 
+  it("reads what the prompt is for, and leaves out a line with a link", () => {
+    expect(
+      parseVerdict(
+        '{"verdict":"valid","reasons":["ok"],"summary":"ok","use_en":"Write a polite email.","use_vi":"Xem https://x.vn nhé"}',
+      ).purpose,
+    ).toEqual({ en: "Write a polite email." });
+  });
+
   it("skips braces in reasoning text and falls back to the summary for reasons", () => {
     expect(
       parseVerdict(

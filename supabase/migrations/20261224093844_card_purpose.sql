@@ -1,0 +1,1 @@
+ALTER TABLE "prompts" ADD COLUMN "purpose" jsonb DEFAULT '{}'::jsonb NOT NULL;

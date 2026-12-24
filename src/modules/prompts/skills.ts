@@ -6,6 +6,7 @@ import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { foldDiacritics } from "../../shared/core";
 import { slugify } from "../../db/seed-data";
 import { author, type Author } from "./cards";
+import type { Purpose } from "../../shared/purpose";
 
 /** API skill types; the database calls a ComfyUI workflow just "workflow". */
 export const SKILL_TYPES = ["comfyui_workflow", "skill_md", "lora", "tool", "other"] as const;
@@ -37,6 +38,8 @@ export interface SkillSource {
 }
 export interface Skill extends SkillChip {
   description: string;
+  /** What it does, one short line per language, when known. */
+  purpose?: Purpose;
   promptCount: number;
   createdBy: Author | null;
   author: SkillAuthor | null;
@@ -208,12 +211,18 @@ const promptCount =
     Number,
   );
 
+/** The purpose lines of the post made from this very file (same source URL), when there is one. */
+const skillPurpose = sql<Purpose | null>`(select p.purpose from prompt_skills ps join prompts p on p.id = ps.prompt_id
+  where ps.skill_id = ${s.skills.id} and p.source_url = ${s.skills.url}
+    and p.status = 'published' and p.deleted_at is null limit 1)`;
+
 const skillColumns = {
   id: s.skills.id,
   slug: s.skills.slug,
   name: s.skills.name,
   kind: s.skills.kind,
   description: s.skills.description,
+  purpose: skillPurpose,
   url: s.skills.url,
   fileKey: s.skills.fileKey,
   skillAuthorName: s.skills.authorName,
@@ -233,6 +242,7 @@ type SkillRow = {
   name: string;
   kind: DbKind;
   description: string | null;
+  purpose: Purpose | null;
   url: string | null;
   fileKey: string | null;
   skillAuthorName: string | null;
@@ -268,6 +278,7 @@ function toSkill(deps: AppDeps, r: SkillRow, full = false): Skill {
     name: r.name,
     type: skillTypeOut(r.kind),
     description: r.description ?? "",
+    ...(r.purpose?.en || r.purpose?.vi ? { purpose: r.purpose } : {}),
     promptCount: r.promptCount,
     createdBy:
       r.authorId && r.authorHandle

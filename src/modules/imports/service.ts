@@ -23,6 +23,7 @@ import {
 import { indexEmbeddings } from "../ask/service";
 import type { VerifyResult } from "../tryrun/ai";
 import { githubOwner, SKILL_TYPES, skillTypeIn } from "../prompts/skills";
+import { cleanPurpose, type Purpose } from "../../shared/purpose";
 
 /**
  * Content import for the data pipeline (Montakun/crawl-tools): prompts found on Reddit, TikTok,
@@ -272,6 +273,10 @@ export const importItemSchema = z.object({
       verdict: z.literal("valid"),
       reasons: z.array(z.string().max(500)).max(5).default([]),
       summary: z.string().max(1000).default(""),
+      purpose: z
+        .object({ en: z.string().max(500), vi: z.string().max(500) })
+        .partial()
+        .optional(),
     })
     .optional(),
 });
@@ -403,6 +408,7 @@ async function importOne(deps: AppDeps, authorId: string, item: ImportItem): Pro
         negativePrompt: item.negativePrompt ?? null,
         lang: item.lang ?? detectPromptLang(item.promptText || item.title),
         model: item.model,
+        purpose: check?.verdict === "valid" ? cleanPurpose(check.purpose ?? {}) : {},
         params: item.params,
         seed: item.seed ?? null,
         // The original author never granted CC BY: the page links back to them instead.
@@ -525,6 +531,7 @@ type Check = {
   verdict: VerifyResult["verdict"] | "error";
   reasons: string[];
   summary: string;
+  purpose?: Purpose;
   latencyMs: number;
   /** Why the checker failed (verdict "error"), for /check-prompts. */
   error?: string;
@@ -605,6 +612,7 @@ export async function checkPrompts(deps: AppDeps, input: z.infer<typeof checkPro
       verdict: check.verdict,
       reasons: check.reasons,
       summary: check.summary,
+      ...(check.purpose ? { purpose: check.purpose } : {}),
       ...(check.error ? { checkError: check.error } : {}),
     };
     if (item.generate && item.kind === "image") {

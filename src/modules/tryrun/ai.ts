@@ -1,5 +1,6 @@
 import type { PromptKind } from "../../shared/core";
 import { keywordModerator } from "../moderation";
+import { cleanPurpose, type Purpose } from "../../shared/purpose";
 
 /**
  * System AI used by "Try it" and prompt verification. One provider for both, picked by
@@ -30,6 +31,8 @@ export interface VerifyInput {
   negativePrompt?: string | null;
   model: string;
   tags: string[];
+  /** What it is for, in the author's words. */
+  purpose?: string;
   /** The workflow or skill file shared with this prompt, when it comes with one. */
   skill?: { type: string; description: string; file?: string };
 }
@@ -37,6 +40,8 @@ export interface VerifyResult {
   verdict: "valid" | "invalid";
   reasons: string[];
   summary: string;
+  /** What the prompt is for, one short line per language (not for articles). */
+  purpose?: Purpose;
 }
 export interface PromptVerifier {
   readonly model: string;
@@ -394,6 +399,9 @@ const ANSWER_FORMAT = `Answer with JSON only, no markdown: {"verdict":"valid"|"i
 "reasons": 1 to 3 short sentences that explain the decision to the author (say what to fix when invalid).
 "summary": one sentence. Write reasons and summary in LANGUAGE.`;
 
+/** Asked in the same call as the verdict, so a card can say what the prompt is for. */
+const PURPOSE_FORMAT = `Add two more JSON fields, "use_en" and "use_vi": what someone gets by using this prompt, in English and in Vietnamese. Each is one plain sentence of at most 90 characters that starts with a verb, says what it makes or does (not who wrote it, not the model), and has no praise, no links and no quotes. Example: "use_en":"Turn your photo into one that looks taken with an old Nokia phone.","use_vi":"Biến ảnh của bạn thành ảnh như chụp bằng điện thoại Nokia đời cũ."`;
+
 const ARTICLE_PROMPT = `You review blog posts that members write on a website about using AI: opinions, experiences, lessons, tutorials, comparisons, questions worth discussing.
 Decide if the post is VALID: a person sharing a real thought, experience or explanation connected to AI, its tools, its use at work, study or in creative projects, or its effect on people.
 A post is INVALID when any of these is true:
@@ -420,6 +428,7 @@ export function llmVerifier(model: string, chat: Chat): PromptVerifier {
         input.skill ? `Shared as: ${input.skill.type}` : "",
         `Title: ${input.title}`,
         `Tags: ${input.tags.join(", ") || "-"}`,
+        input.purpose ? `Author says it is for: ${input.purpose}` : "",
         input.skill?.description
           ? `Description:\n<<<\n${input.skill.description.slice(0, 1000)}\n>>>`
           : "",
@@ -437,7 +446,7 @@ export function llmVerifier(model: string, chat: Chat): PromptVerifier {
       const messages = [
         {
           role: "system" as const,
-          content: (article ? ARTICLE_PROMPT : SYSTEM_PROMPT)
+          content: (article ? ARTICLE_PROMPT : `${SYSTEM_PROMPT}\n${PURPOSE_FORMAT}`)
             .replace("ANSWER_FORMAT", ANSWER_FORMAT)
             .replace("LANGUAGE", language),
         },
@@ -464,7 +473,13 @@ export function parseVerdict(text: string): VerifyResult {
   const end = text.lastIndexOf("}");
   for (const start of starts.reverse()) {
     if (end <= start) continue;
-    let raw: { verdict?: unknown; reasons?: unknown; summary?: unknown };
+    let raw: {
+      verdict?: unknown;
+      reasons?: unknown;
+      summary?: unknown;
+      use_en?: unknown;
+      use_vi?: unknown;
+    };
     try {
       raw = JSON.parse(text.slice(start, end + 1));
     } catch {
@@ -477,7 +492,13 @@ export function parseVerdict(text: string): VerifyResult {
       .map((r) => r.trim().slice(0, 300))
       .slice(0, 3);
     const summary = typeof raw.summary === "string" ? raw.summary.trim().slice(0, 300) : "";
-    return { verdict, reasons: reasons.length ? reasons : summary ? [summary] : [], summary };
+    const purpose = cleanPurpose({ en: raw.use_en, vi: raw.use_vi });
+    return {
+      verdict,
+      reasons: reasons.length ? reasons : summary ? [summary] : [],
+      summary,
+      ...(purpose.en || purpose.vi ? { purpose } : {}),
+    };
   }
   throw new Error(`Verifier answer has no verdict: ${text.slice(0, 120)}`);
 }

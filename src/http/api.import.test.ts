@@ -99,6 +99,39 @@ describe("content import · skill authors", () => {
   });
 });
 
+describe("content import · what a skill is for", () => {
+  const url = "https://github.com/acme/skills/blob/main/diagram/SKILL.md";
+  const item = (n: number, extra: Record<string, unknown> = {}) => {
+    const promptText = `---\nname: diagram-${n}\ndescription: >-\n  Draw a flow chart\n  from notes.\n---\n\nAsk for the notes, then draw the chart.`;
+    return {
+      source: { platform: "github", url: `${url}?${n}`, author: "acme" },
+      contentHash: sha(promptText),
+      kind: "agent",
+      title: `diagram ${n}`,
+      promptText,
+      model: "Claude",
+      skills: [{ name: `diagram-${n}`, type: "skill_md", url: `${url}?${n}` }],
+      ...extra,
+    };
+  };
+  const add = async (i: unknown) =>
+    (await t.call("POST", "/internal/import/prompts", { body: { items: [i] } })).json.results[0];
+
+  it("shows the file's description until somebody writes a line", async () => {
+    const r = await add(item(1));
+    expect((await t.get(`/prompts/${r.slug}`)).json.purpose).toEqual({
+      en: "Draw a flow chart from notes.",
+    });
+  });
+
+  it("stores the lines the pipeline got from /check-prompts, on the skill as well", async () => {
+    const purpose = { en: "Turn notes into a flow chart.", vi: "Biến ghi chú thành lưu đồ." };
+    const r = await add(item(2, { check: { verdict: "valid", purpose } }));
+    expect((await t.get(`/prompts/${r.slug}`)).json.purpose).toEqual(purpose);
+    expect((await t.get("/skills/diagram-2")).json.skill.purpose).toEqual(purpose);
+  });
+});
+
 describe("content import · assistant search", () => {
   const agent = (name: string) => {
     const promptText = `You are ${name}. Build slide decks from an outline.`;
