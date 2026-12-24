@@ -5,7 +5,8 @@ import { limitAction } from "../../http/limits";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import type { JobResult } from "../credit";
 import { author } from "../prompts";
-import { abusiveWords, llmFindsAbuse } from "./language";
+import { llmFindsAbuse } from "./language";
+import { abusiveWords } from "../../shared/abusive-words";
 
 export const FEEDBACK_KINDS = s.feedbackKind.enumValues;
 export const FEEDBACK_STATUSES = s.feedbackStatus.enumValues;

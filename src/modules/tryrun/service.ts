@@ -4,6 +4,7 @@ import { limitAction } from "../../http/limits";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { refundCredit, rewardVerifiedShare, spendCredit } from "../credit";
 import { canSee, sharedSkill } from "../prompts";
+import { recordSiteTrial } from "../trials";
 import type { Aspect } from "../video";
 
 const DAY = 86_400_000;
@@ -106,6 +107,7 @@ export async function startTryRun(deps: AppDeps, user: SessionUser, promptId: st
         .set({ status: "done", finishedAt: deps.now() })
         .where(eq(s.tryRuns.id, run!.id))
         .returning();
+      await recordRun(deps, done!);
       return publicRun(done!, out);
     }
     const { providerJobId } = await deps.video.submit({
@@ -125,6 +127,12 @@ export async function startTryRun(deps: AppDeps, user: SessionUser, promptId: st
   } catch (err) {
     return publicRun(await failRun(deps, run!, err));
   }
+}
+
+/** A finished run is a real try of the shared prompt; the mock provider runs nothing. */
+async function recordRun(deps: AppDeps, run: Run) {
+  if (run.provider === "mock") return;
+  await recordSiteTrial(deps, { promptId: run.promptId, userId: run.userId, model: run.model });
 }
 
 async function failRun(deps: AppDeps, run: Run, err: unknown) {
@@ -156,6 +164,7 @@ export async function getTryRun(deps: AppDeps, user: SessionUser, id: string) {
       .set({ status: "done", resultUrl: r.videoUrl, finishedAt: deps.now() })
       .where(eq(s.tryRuns.id, run.id))
       .returning();
+    await recordRun(deps, done!);
     return publicRun(done!);
   } catch (err) {
     return publicRun(await failRun(deps, run, err));

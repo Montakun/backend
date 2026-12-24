@@ -9,3 +9,4 @@ export * from "./tryrun";
 export * from "./ask";
 export * from "./feedback";
 export * from "./articles";
+export * from "./trials";

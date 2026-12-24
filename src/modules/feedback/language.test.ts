@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { abusiveWords } from "./language";
+import { abusiveWords } from "../../shared/abusive-words";
 
 describe("abusive words", () => {
   it("finds them in Vietnamese and English, stretched, in capitals or decomposed", () => {

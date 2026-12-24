@@ -20,6 +20,7 @@ import {
 import { rewardVerifiedShare } from "../credit";
 import { loadSettings } from "../settings";
 import { logModerationAction } from "../moderation";
+import { trialSummary, type TrialSummary } from "../trials";
 import { slugify } from "../../db/seed-data";
 import {
   buildCards,
@@ -238,6 +239,8 @@ export interface Detail extends Card {
   remixChain: Card[];
   related: Card[];
   creditEarned?: number;
+  /** When and with which model it was last really run, and what people reported. */
+  trials: TrialSummary;
 }
 
 type PromptRow = typeof s.prompts.$inferSelect;
@@ -262,7 +265,7 @@ export async function detail(
     .limit(1);
   if (!p || !canSee(p, viewer)) return null;
   const viewerId = viewer?.id;
-  const [cardMap, media, skills, tags, children, related] = await Promise.all([
+  const [cardMap, media, skills, tags, children, related, trials] = await Promise.all([
     cardsByIds(db, storage, [p.id], viewerId),
     db
       .select()
@@ -293,6 +296,7 @@ export async function detail(
       .where(and(isPublic(), eq(s.prompts.kind, p.kind), ne(s.prompts.id, p.id)))
       .orderBy(desc(s.prompts.likeCount), desc(s.prompts.id))
       .limit(6),
+    trialSummary(db, p.id, viewerId),
   ]);
   // Ancestors, nearest first, at most 10 steps.
   const ancestors: string[] = [];
@@ -372,6 +376,7 @@ export async function detail(
       publicCard(card),
       ...children.map((c) => pick(c.id)),
     ].filter((c): c is Card => !!c),
+    trials,
     related: related.map((r) => pick(r.id)).filter((c): c is Card => !!c),
   };
   if (viewer && viewer.id === p.authorId) out.creditEarned = await creditEarned(db, p.id);

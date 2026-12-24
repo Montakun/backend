@@ -4,6 +4,7 @@ import { schema as s } from "../../db";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { refundCredit, spendCredit } from "../credit";
 import { loadSettings } from "../settings";
+import { recordSiteTrial } from "../trials";
 import { AiQuotaError, type ChatImage, type ChatTurn } from "./ai";
 import { loadPrompt } from "./service";
 
@@ -17,6 +18,8 @@ import { loadPrompt } from "./service";
 
 const DAY = 86_400_000;
 const HISTORY_TURNS = 12;
+/** How much of the shared prompt the chat model reads. */
+const PROMPT_CHARS = 6000;
 
 /** Limits the browser also shows: keep in step with frontend-prompts try-chat. */
 export const TRY_CHAT_LIMITS = {
@@ -189,7 +192,7 @@ You cannot edit their photo: describe what matters in it (face, pose, clothes, l
   return `You are the try-it assistant of Montakun, a website where people share AI prompts with their results.
 A visitor is trying this shared prompt (kind: ${p.kind}; made for: ${p.model}; title: ${p.title.slice(0, 200)}):
 <<<
-${p.promptText.slice(0, 6000)}
+${p.promptText.slice(0, PROMPT_CHARS)}
 >>>
 ${task}
 Rules: answer in the visitor's language (Vietnamese or English); keep replies under 120 words unless asked for more; pictures they attach are shown to you, a video arrives as a few frames in order.
@@ -251,6 +254,29 @@ function jsonField(text: string, key: string): string | null {
   }
 }
 
+const squash = (t: string) => t.replace(/\s+/g, " ").trim();
+
+/**
+ * The model that really ran the shared prompt in this turn, or null when the turn was no run of
+ * it: "Last tried" must not come from a chat about something else.
+ * - image: a picture was drawn, and the visitor sent the prompt itself (the box is prefilled);
+ * - app, agent: the model answered with the whole prompt as its instructions;
+ * - video: never, the chat model cannot make a video.
+ */
+function triedWith(
+  deps: AppDeps,
+  p: Prompt,
+  turn: { text: string; drew: boolean; answeredBy: string },
+): string | null {
+  if (p.kind === "video") return null;
+  if (p.kind === "image") {
+    const sent = squash(turn.text).includes(squash(p.promptText));
+    return turn.drew && sent && deps.ai.image.provider !== "mock" ? deps.ai.image.model : null;
+  }
+  if (deps.ai.chat.provider === "mock" || p.promptText.length > PROMPT_CHARS) return null;
+  return turn.answeredBy;
+}
+
 const decoded = (b64: string) => Buffer.from(b64, "base64");
 
 /** POST /api/try-chats/:id/messages: one turn with the model. A failed turn is not counted. */
@@ -297,6 +323,7 @@ export async function sendTryChatMessage(
     : "";
 
   let parsed: ReturnType<typeof parseChatReply>;
+  let answeredBy = deps.ai.chat.model;
   try {
     parsed = parseChatReply(
       await deps.ai.chat.reply({
@@ -304,6 +331,9 @@ export async function sendTryChatMessage(
         history,
         text: (input.text || "(no text)") + note,
         images,
+        answeredBy: (model) => {
+          answeredBy = model;
+        },
       }),
     );
     if (!parsed.reply && !parsed.imagePrompt) throw new Error("empty reply");
@@ -383,6 +413,9 @@ export async function sendTryChatMessage(
     if (!updated) throw new ApiError(409, "CHAT_FULL", "This chat has no messages left");
     return { mine: mine!, theirs: theirs!, updated };
   });
+
+  const model = triedWith(deps, p, { text: input.text, drew: Boolean(image), answeredBy });
+  if (model) await recordSiteTrial(deps, { promptId: p.id, userId: user.id, model });
 
   return {
     chat: publicChat(result.updated),

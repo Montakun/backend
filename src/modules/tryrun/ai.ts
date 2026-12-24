@@ -58,6 +58,8 @@ export interface ChatInput {
   history: ChatTurn[];
   text: string;
   images: ChatImage[];
+  /** Told the model when another one than `ChatModel.model` answered (the fallback). */
+  answeredBy?: (model: string) => void;
 }
 export interface ChatModel {
   readonly provider: string;
@@ -351,7 +353,9 @@ function withFallback(primary: ChatModel, backup: ChatModel): ChatModel {
           `${primary.provider} -> ${backup.provider}:`,
           err instanceof Error ? err.message : err,
         );
-        return backup.reply(input);
+        const text = await backup.reply(input);
+        input.answeredBy?.(backup.model);
+        return text;
       }
     },
   };

@@ -42,6 +42,7 @@ import {
   promptSocialRoutes,
   userRoutes,
 } from "../modules/social";
+import { promptTrialRoutes } from "../modules/trials";
 import { uploadRoutes } from "../modules/uploads";
 import { createStorage, type Storage } from "../storage";
 import { blockedAtEdge, edgeClientIp, ipBucket } from "./edge";
@@ -341,6 +342,7 @@ export function createApi(options: ApiOptions = {}) {
     .route("/prompts", promptSocialRoutes)
     .route("/prompts", reportRoutes)
     .route("/prompts", promptTryRoutes)
+    .route("/prompts", promptTrialRoutes)
     .route("/try-runs", tryRunRoutes)
     .route("/try-chats", tryChatRoutes)
     .route("/comments", commentRoutes)
