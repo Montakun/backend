@@ -373,12 +373,33 @@ export const promptDoc = (r: {
 export const skillDoc = (r: { name: string; kind: string; description: string | null }) =>
   `${r.name}\n${r.kind}\n${(r.description ?? "").slice(0, 1500)}`;
 
+/** Items per call to the embedding model. */
+const EMBED_BATCH = 200;
+/** No new batch starts after this long: the cron request gives up at 110 s. */
+const EMBED_BUDGET_MS = 60_000;
+
 /**
  * Embeds published prompts and skills that have no embedding for the current model yet, or
- * whose text changed. At most `limit` items per run, so the free Neurons are never used up at
- * once (EmbeddingGemma: about 0.03 Neurons per prompt).
+ * whose text changed, batch by batch until nothing is waiting or the time is up (the next run
+ * goes on from there). About 0.03 Neurons per prompt with EmbeddingGemma.
+ * Runs as cron job "embed" and after every import, so the assistant finds new prompts at once.
  */
-export async function indexEmbeddings(deps: AppDeps, limit = 200): Promise<JobResult> {
+export async function indexEmbeddings(
+  deps: AppDeps,
+  { batch = EMBED_BATCH, budgetMs = EMBED_BUDGET_MS } = {},
+): Promise<JobResult> {
+  const start = Date.now();
+  let processed = 0;
+  let done: number;
+  do {
+    done = await embedBatch(deps, batch);
+    processed += done;
+  } while (done === batch && Date.now() - start < budgetMs);
+  return { job: "embed", processed, details: { model: deps.ai.embed.model } };
+}
+
+/** Embeds at most `limit` waiting items and says how many it did. */
+async function embedBatch(deps: AppDeps, limit: number): Promise<number> {
   const model = deps.ai.embed.model;
   const prompts = await rowsOf<{
     id: string;
@@ -427,7 +448,7 @@ export async function indexEmbeddings(deps: AppDeps, limit = 200): Promise<JobRe
     .map((t) => ({ ...t, next: sha256(t.doc) }))
     .filter((t) => t.hash !== t.next)
     .slice(0, limit);
-  if (!todo.length) return { job: "embed", processed: 0, details: { model } };
+  if (!todo.length) return 0;
 
   const vectors = await deps.ai.embed.embed(
     todo.map((t) => t.doc),
@@ -452,5 +473,5 @@ export async function indexEmbeddings(deps: AppDeps, limit = 200): Promise<JobRe
         set: { dims: v.length, contentHash: t.next, embedding: v, updatedAt: now },
       });
   }
-  return { job: "embed", processed: todo.length, details: { model } };
+  return todo.length;
 }

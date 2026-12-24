@@ -99,6 +99,61 @@ describe("content import · skill authors", () => {
   });
 });
 
+describe("content import · assistant search", () => {
+  const agent = (name: string) => {
+    const promptText = `You are ${name}. Build slide decks from an outline.`;
+    const url = `https://github.com/acme/skills/blob/main/${name}/SKILL.md`;
+    return {
+      source: { platform: "github", url, author: "acme" },
+      contentHash: sha(promptText),
+      kind: "agent",
+      title: name,
+      promptText,
+      model: "Claude",
+      skills: [{ name, type: "skill_md", url }],
+    };
+  };
+  const send = (name: string) =>
+    t.call("POST", "/internal/import/prompts", { body: { items: [agent(name)] } });
+
+  it("indexes the new prompt and its skill in the same request", async () => {
+    const r = await send("deck-maker");
+    expect(r.json.results[0]).toMatchObject({ result: "created", status: "published" });
+    const [link] = await t.db
+      .select()
+      .from(s.promptSkills)
+      .where(eq(s.promptSkills.promptId, r.json.results[0].id));
+    const ids = (await t.db.select().from(s.embeddings)).map((e) => e.subjectId);
+    expect(ids).toEqual(expect.arrayContaining([link!.promptId, link!.skillId]));
+  });
+
+  it("still imports when the embedding model fails, and leaves the prompt for the cron", async () => {
+    const ai = createSystemAi(t.env);
+    let down = true;
+    const own = await createTestApi({
+      ai: {
+        ...ai,
+        embed: {
+          ...ai.embed,
+          embed: (texts, as) =>
+            down ? Promise.reject(new Error("model down")) : ai.embed.embed(texts, as),
+        },
+      },
+    });
+    const r = await own.call("POST", "/internal/import/prompts", {
+      body: { items: [agent("deck-fixer")] },
+    });
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ created: 1, errors: 0 });
+    const { id } = r.json.results[0];
+    const find = () => own.db.select().from(s.embeddings).where(eq(s.embeddings.subjectId, id));
+    expect(await find()).toHaveLength(0);
+    down = false;
+    await own.call("POST", "/internal/cron/embed");
+    expect(await find()).toHaveLength(1);
+  });
+});
+
 describe("content import", () => {
   it("creates the curator account and publishes with the source credited", async () => {
     const key = await uploadAsCurator();

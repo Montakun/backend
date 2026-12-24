@@ -20,6 +20,7 @@ import {
   setTags,
   type MediaRow,
 } from "../prompts/service";
+import { indexEmbeddings } from "../ask/service";
 import type { VerifyResult } from "../tryrun/ai";
 import { githubOwner, SKILL_TYPES, skillTypeIn } from "../prompts/skills";
 
@@ -314,12 +315,27 @@ export async function importPrompts(deps: AppDeps, input: z.infer<typeof importP
       if (!(err instanceof ApiError)) console.error("import failed", item.source.url, err);
     }
   }
+  if (results.some((r) => r.result === "created" && r.status === "published")) await indexNew(deps);
   return {
     created: results.filter((r) => r.result === "created").length,
     duplicates: results.filter((r) => r.result === "duplicate").length,
     errors: results.filter((r) => r.result === "error").length,
     results,
   };
+}
+
+/**
+ * Makes the new prompts and skills findable by the assistant right away: the hourly cron often
+ * runs hours late. One batch only, to keep the request short. The prompts are already saved, so
+ * a failure here is only logged and the cron job "embed" picks them up later.
+ */
+async function indexNew(deps: AppDeps) {
+  if (deps.ai.quotaExhausted?.()) return;
+  try {
+    await indexEmbeddings(deps, { budgetMs: 0 });
+  } catch (err) {
+    console.error("import embed failed", err instanceof Error ? err.message : err);
+  }
 }
 
 /** Every file (and poster) must be a curator upload signed by /uploads, with matching type/size. */
