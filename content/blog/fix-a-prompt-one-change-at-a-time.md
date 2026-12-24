@@ -1,7 +1,7 @@
 ---
 title: Fix a prompt by changing one thing at a time
 lang: en
-tags: prompt, beginners
+tags: prompt
 ---
 
 The result is wrong, so you rewrite the whole prompt. The new result is wrong in a different way, and now you can't tell which words helped. A slower method usually gets there sooner.

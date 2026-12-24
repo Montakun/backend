@@ -1,7 +1,7 @@
 ---
 title: Cài skill từ Montakun vào Claude Code
 lang: vi
-tags: skill, claude-code, hướng-dẫn
+tags: skill, claude-code
 ---
 
 Skill là một thư mục có file `SKILL.md`, dạy AI làm một việc theo cách nhất định: viết commit, soát tài liệu, tìm hiểu vì sao một đoạn code tồn tại. Khi bạn nhờ đúng việc đó, Claude tự mở skill ra đọc.

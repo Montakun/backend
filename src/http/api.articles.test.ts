@@ -64,6 +64,34 @@ describe("blog posts", () => {
     expect(await slugs("/articles?author=giabao")).toEqual([]);
   });
 
+  it("comes in the reader's language when the post has it, and drops it after an edit", async () => {
+    const r = await post("minhthu");
+    const read = async (locale: string) =>
+      (await t.get(`/articles/${r.json.slug}?locale=${locale}`)).json;
+    expect(await read("vi")).toMatchObject({ lang: "en", title: "What an agent taught me" });
+    await t.db
+      .update(s.articles)
+      .set({ translation: { title: "Agent dạy tôi điều gì", body: "Bản tiếng Việt." } })
+      .where(eq(s.articles.id, r.json.id));
+    expect(await read("vi")).toMatchObject({
+      lang: "vi",
+      title: "Agent dạy tôi điều gì",
+      body: "Bản tiếng Việt.",
+    });
+    expect(await read("en")).toMatchObject({ lang: "en", body: BODY });
+    const listed = (await t.get("/articles?locale=vi")).json.items.find(
+      (i: { id: string }) => i.id === r.json.id,
+    );
+    expect(listed).toMatchObject({ lang: "vi", excerpt: "Bản tiếng Việt." });
+    expect((await t.get("/articles?locale=fr")).status).toBe(400);
+
+    await t.call("PATCH", `/articles/${r.json.id}`, {
+      as: "minhthu",
+      body: { title: "Something new" },
+    });
+    expect(await read("vi")).toMatchObject({ lang: "en", title: "Something new" });
+  });
+
   it("needs a signed-in person, a title and a real body", async () => {
     expect((await t.call("POST", "/articles", { body: {} })).status).toBe(401);
     expect((await post("minhthu", "valid", { body: "too short" })).status).toBe(400);

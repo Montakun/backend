@@ -75,8 +75,15 @@
     {
       "idx": 10,
       "version": "7",
-      "when": 1798092345902,
-      "tag": "20261224060545_prompt_trials",
+      "when": 1798093371189,
+      "tag": "20261224062251_article_translation",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798093947313,
+      "tag": "20261224063227_prompt_trials",
       "breakpoints": true
     }
   ]

@@ -85,7 +85,7 @@ CRON_SECRET=<giá trị CRON_SECRET trong compose.yaml> scripts/smoke.sh
 
 ## Bài Blog của đội Montakun
 
-Mỗi file `content/blog/<slug>.md` là một bài: phần đầu có `title`, `lang` (`vi`/`en`), `tags`, bên dưới là Markdown. Backend khởi động với `DB_MIGRATE=1` thì đăng những bài database chưa từng có, đứng tên `IMPORT_AUTHOR_HANDLE`; seed local đăng dưới tên `admin`. Bài đã đăng thì không bị đụng tới nữa, kể cả khi admin đã ẩn hay xóa, nên sửa file không làm đổi bài đang hiển thị. LLM không chấm các bài này: chúng được đọc trong pull request.
+Mỗi file `content/blog/<slug>.md` là một bài: phần đầu có `title`, `lang` (`vi`/`en`), `tags`, bên dưới là Markdown. Bản dịch nằm ở `content/blog/<slug>.<ngôn ngữ kia>.md` (chỉ cần `title`); `GET /api/articles?locale=en` trả bản đúng ngôn ngữ người đọc nếu có. Backend khởi động với `DB_MIGRATE=1` thì đăng những bài database chưa từng có, đứng tên `IMPORT_AUTHOR_HANDLE`; seed local đăng dưới tên `admin`. Bài đã đăng thì chỉ được thêm bản dịch còn thiếu, ngoài ra không bị đụng tới nữa, kể cả khi admin đã ẩn hay xóa, nên sửa file không làm đổi bài đang hiển thị. LLM không chấm các bài này: chúng được đọc trong pull request.
 
 ## Đăng nhập (`AUTH_MODE`)
 
