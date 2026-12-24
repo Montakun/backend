@@ -1,7 +1,7 @@
 ---
 title: Cài một agent vào Claude Code trong năm phút
 lang: vi
-tags: agent, claude-code, hướng-dẫn
+tags: agent, claude-code
 ---
 
 Trong Claude Code, agent phụ (subagent) là một trợ lý có phần việc riêng: người chuyên review code, người chuyên chạy test. Mỗi agent là một file Markdown, nên cài agent chỉ là đặt file đúng chỗ.
