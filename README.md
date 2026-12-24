@@ -111,6 +111,7 @@ Ba job chạy định kỳ, gọi bằng `POST` (hoặc `GET` cho Vercel Cron) v
 | `/api/internal/cron/all`              | Cả ba theo thứ tự (local, Docker)                                                                                               |
 | `/api/internal/cron/recheck-prompts`  | LLM chấm các bài chưa có kết quả (lỗi, hết lượt miễn phí): đúng thì đăng, sai thì đưa vào hàng chờ duyệt. Không nằm trong `all` |
 | `/api/internal/cron/recheck-articles` | LLM đọc lại các bài viết đang chờ kết quả: đúng thì đăng, sai thì để admin duyệt. Không nằm trong `all`                         |
+| `/api/internal/cron/embed`            | Cập nhật tìm kiếm của Mộc cho mọi prompt, skill mới hoặc vừa sửa. Import cũng tự chạy bước này. Không nằm trong `all`           |
 
 Không đặt `CRON_SECRET` thì cron chỉ chạy được khi `AUTH_MODE=dev` trên máy chưa deploy (local, test); bản demo chạy `NODE_ENV=production` vẫn phải có `CRON_SECRET`. Seed có sẵn việc cho cả ba job: thử `pnpm cron` rồi xem ví của `minhthu`.
 

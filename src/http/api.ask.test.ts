@@ -1,11 +1,12 @@
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { schema as s } from "../db";
-import { askedKind, parseAnswer, questionKey, words } from "../modules/ask";
+import { askedKind, indexEmbeddings, parseAnswer, questionKey, words } from "../modules/ask";
 import { creditBalances } from "../modules/credit";
 import { saveSettings } from "../modules/settings";
 import { createSystemAi, type SystemAi } from "../modules/tryrun";
-import { createTestApi, type TestApi } from "../test/api";
+import { createTestApi, TEST_NOW, type TestApi } from "../test/api";
+import type { AppDeps } from "./types";
 
 /** The assistant (2026-12-20): hybrid search + skill graph, 10 free answers, then ask before Credit. */
 let t: TestApi;
@@ -77,6 +78,17 @@ describe("ask · retrieval", () => {
     expect(new Set(rows.map((r) => r.subject))).toEqual(new Set(["prompt", "skill"]));
     const again = await t.call("POST", "/internal/cron/embed");
     expect(again.json.processed).toBe(0);
+  });
+
+  it("works through everything that is waiting, not only the first batch", async () => {
+    const all = await t.db.select().from(s.embeddings);
+    await t.db.delete(s.embeddings);
+    const deps = { db: t.db, ai, now: () => TEST_NOW } as AppDeps;
+    const one = await indexEmbeddings(deps, { batch: 2, budgetMs: 0 });
+    expect(one.processed).toBe(2);
+    const rest = await indexEmbeddings(deps, { batch: 2 });
+    expect(rest.processed).toBe(all.length - 2);
+    expect(await t.db.select().from(s.embeddings)).toHaveLength(all.length);
   });
 
   it("gives guests the search results without an AI answer", async () => {
