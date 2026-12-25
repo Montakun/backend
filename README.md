@@ -141,6 +141,15 @@ Mỗi phiếu nhập vào được LLM hệ thống (model verify) đọc trư�
 - Skill chỉ hiện công khai khi có ít nhất một phiếu đã đăng dùng nó (`isPublicSkill`).
 - `pnpm eval:articles` gửi các bài mẫu (tốt, quảng cáo, rác, lừa đảo) tới LLM thật và so với kết quả mong đợi. Chạy lại mỗi khi sửa tiêu chí hoặc đổi model.
 
+## Lần thử gần nhất
+
+Trang chi tiết hiện "Thử gần nhất: ngày, model" từ bảng `prompt_trials` (module `trials`), chỉ từ lần chạy thật:
+
+- `member`: người dùng tự chạy rồi báo `works` hoặc `outdated` kèm model đã dùng (`POST /api/prompts/:id/trial`, rút lại bằng `DELETE`). Mỗi người một báo cáo cho mỗi prompt, báo lại thì thay báo cáo cũ.
+- `site`: "Chạy thử" trên web, ghi đúng model đã trả lời (kể cả model dự phòng). Prompt ảnh chỉ tính khi ảnh được vẽ từ chính prompt đó; prompt video không tính vì model chat không tạo được video. Provider mock không bao giờ được ghi.
+
+Chưa có lần nào thì API không trả `lastTried`; không lấy ngày đăng thay vào.
+
 ## Upload
 
 `POST /api/uploads` kiểm tra loại và dung lượng theo `LIMITS` (ảnh 20 MB, video 100 MB và 60 giây, avatar 2 MB, cover 5 MB, file skill 10 MB) trước khi ký URL. Có `R2_*` thì trả presigned PUT của R2; không có thì trả URL local ký HMAC. Khi nhận file local, backend kiểm tra chữ ký, kích thước (đọc tối đa đúng số byte đã ký, kể cả khi body gửi dạng chunked) và magic bytes, và mỗi key chỉ ghi được một lần; khi trả file thì dùng `Content-Type` đã lưu lúc ký, kèm `X-Content-Type-Options: nosniff`. Ở production mà không có R2, backend đòi `UPLOAD_SIGNING_SECRET` (hoặc `SESSION_SECRET`) dài ít nhất 32 ký tự. Body JSON của mọi request khác tối đa 1 MB.

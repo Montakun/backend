@@ -1,6 +1,6 @@
 {
   "id": "25f6e438-61c1-4209-9152-6efa803c60f8",
-  "prevId": "64613847-d802-46a0-b1d9-b5309a6c14f5",
+  "prevId": "c7312200-4886-4337-b3c0-b4d8efeeadcd",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -4102,6 +4102,141 @@
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
+    },
+    "public.prompt_trials": {
+      "name": "prompt_trials",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "prompt_id": {
+          "name": "prompt_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "trial_source",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verdict": {
+          "name": "verdict",
+          "type": "trial_verdict",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tried_at": {
+          "name": "tried_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "prompt_trials_once_key": {
+          "name": "prompt_trials_once_key",
+          "columns": [
+            {
+              "expression": "prompt_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "source",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "prompt_trials_latest_idx": {
+          "name": "prompt_trials_latest_idx",
+          "columns": [
+            {
+              "expression": "prompt_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "tried_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "prompt_trials_prompt_id_prompts_id_fk": {
+          "name": "prompt_trials_prompt_id_prompts_id_fk",
+          "tableFrom": "prompt_trials",
+          "tableTo": "prompts",
+          "columnsFrom": [
+            "prompt_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "prompt_trials_user_id_profiles_id_fk": {
+          "name": "prompt_trials_user_id_profiles_id_fk",
+          "tableFrom": "prompt_trials",
+          "tableTo": "profiles",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
     }
   },
   "enums": {
@@ -4387,6 +4522,22 @@
         "new",
         "done",
         "flagged"
+      ]
+    },
+    "public.trial_source": {
+      "name": "trial_source",
+      "schema": "public",
+      "values": [
+        "member",
+        "site"
+      ]
+    },
+    "public.trial_verdict": {
+      "name": "trial_verdict",
+      "schema": "public",
+      "values": [
+        "works",
+        "outdated"
       ]
     }
   },
