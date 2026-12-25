@@ -53,6 +53,11 @@ export const prompts = pgTable(
       .$type<Partial<Record<"en" | "vi", { title: string; prompt: string }>>>()
       .notNull()
       .default(sql`'{}'::jsonb`),
+    /** What it is for, one short line per language, shown on cards. Written by the author or the LLM. */
+    purpose: jsonb("purpose")
+      .$type<Partial<Record<"en" | "vi", string>>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
     model: text("model").notNull(),
     params: jsonb("params")
       .$type<Record<string, unknown>>()

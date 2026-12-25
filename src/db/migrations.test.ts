@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openPglite, type Database } from "./client";
@@ -107,6 +107,50 @@ describe("supabase migrations", () => {
       "select tablename from pg_tables where schemaname = 'public' and not rowsecurity",
     );
     expect(rows).toEqual([]);
+  });
+});
+
+describe("purpose lines for the posts already online", () => {
+  it("fills empty ones without touching updated_at, and gives crawled skills a description", async () => {
+    const lines = readFileSync(
+      join(supabaseDir(), "migrations", "20261224100000_card_purpose_lines.sql"),
+      "utf8",
+    );
+    const listed = "3cc582d9-7593-4a75-9027-e3e874e996c1"; // the PDF skill
+    const kept = "0b6465a0-6437-4c02-a4eb-9a96148c0103"; // the Word skill, whose author already wrote a line
+    const url = "https://github.com/example/skills/blob/main/pdf/SKILL.md";
+    await db.exec(`
+      insert into prompts (id, slug, author_id, kind, title, prompt_text, lang, model, status, source_url, params, purpose, updated_at)
+      values
+        ('${listed}', 'pdf', '${UID}', 'agent', 'Pdf', 'x', 'en', 'claude', 'published', '${url}', '{"description":"Read and fill PDF files."}', '{}', '2026-12-01'),
+        ('${kept}', 'docx', '${UID}', 'agent', 'Docx', 'x', 'en', 'claude', 'published', null, '{}', '{"en":"Mine"}', '2026-12-01');
+      insert into skills (id, slug, name, kind, url) values ('00000000-0000-4000-a000-000000000901', 'pdf', 'pdf', 'skill_md', '${url}');
+      insert into prompt_skills (prompt_id, skill_id) values ('${listed}', '00000000-0000-4000-a000-000000000901');
+    `);
+    await db.exec(lines);
+    const { rows } = await db.query(
+      `select slug, purpose, updated_at = '2026-12-01' as same from prompts where id in ('${listed}', '${kept}') order by slug`,
+    );
+    expect(rows).toEqual([
+      { slug: "docx", purpose: { en: "Mine" }, same: true },
+      {
+        slug: "pdf",
+        purpose: {
+          en: "Read, create, fill in and merge PDF files",
+          vi: "Đọc, tạo, điền và ghép file PDF",
+        },
+        same: true,
+      },
+    ]);
+    const { rows: skills } = await db.query("select description from skills where slug = 'pdf'");
+    expect(skills).toEqual([{ description: "Read and fill PDF files." }]);
+
+    // The trigger is back on.
+    await db.exec(`update prompts set title = 'PDF' where id = '${listed}'`);
+    const { rows: after } = await db.query(
+      `select updated_at > '2026-12-02' as moved from prompts where id = '${listed}'`,
+    );
+    expect(after).toEqual([{ moved: true }]);
   });
 });
 

@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { schema as s } from "../db";
 import { creditBalances } from "../modules/credit";
 import { createSystemAi, type SystemAi } from "../modules/tryrun";
@@ -8,6 +8,7 @@ import { createTestApi, type TestApi } from "../test/api";
 /** PUBLISH_VERIFY: the system LLM reads every prompt a user publishes. */
 let t: TestApi;
 let failing = false;
+let purpose: { en: string; vi: string } | undefined;
 const mock = createSystemAi({ AI_PROVIDER: "mock", CF_IMAGE_MODEL: "x", CF_LLM_MODEL: "x" });
 const ai: SystemAi = {
   image: mock.image,
@@ -15,7 +16,10 @@ const ai: SystemAi = {
   embed: mock.embed,
   verifier: {
     model: mock.verifier.model,
-    verify: (input) => (failing ? Promise.reject(new Error("quota")) : mock.verifier.verify(input)),
+    verify: async (input) => {
+      if (failing) throw new Error("quota");
+      return { ...(await mock.verifier.verify(input)), ...(purpose ? { purpose } : {}) };
+    },
   },
 };
 const userId = async (handle: string) =>
@@ -164,5 +168,56 @@ describe("LLM check at publish time", () => {
     expect(
       (await t.get(`/prompts/${r.json.id}/verification`, "minhthu")).json.verification,
     ).toBeNull();
+  });
+
+  describe("what the prompt is for", () => {
+    const text = "Bạn là biên tập viên. Rút gọn bài viết sau còn 5 ý chính, giữ nguyên số liệu.";
+    const lines = { en: "Shorten an article to five key points.", vi: "Rút gọn bài viết còn 5 ý." };
+    const card = async (slug: string) => (await t.get(`/prompts/${slug}`)).json;
+    beforeEach(() => {
+      purpose = lines;
+    });
+    afterEach(() => {
+      purpose = undefined;
+    });
+
+    it("keeps the LLM's lines from the same check, and the verdict still counts", async () => {
+      const r = await t.call("POST", "/prompts", { as: "minhthu", body: appPrompt(text) });
+      expect((await card(r.json.slug)).purpose).toEqual(lines);
+      const v = await t.call("POST", `/prompts/${r.json.id}/verify`, { as: "minhthu" });
+      expect(v.json.cached).toBe(true);
+    });
+
+    it("keeps the author's own line and lets the LLM add the other language", async () => {
+      const mine = "Tóm tắt bài báo dài cho người bận.";
+      const r = await t.call("POST", "/prompts", {
+        as: "minhthu",
+        body: appPrompt(text, { purpose: mine }),
+      });
+      expect((await card(r.json.slug)).purpose).toEqual({ en: lines.en, vi: mine });
+    });
+
+    it("drops lines about the old text when the prompt changes", async () => {
+      const r = await t.call("POST", "/prompts", { as: "minhthu", body: appPrompt(text) });
+      purpose = undefined;
+      const same = await t.call("PATCH", `/prompts/${r.json.id}`, {
+        as: "minhthu",
+        body: { title: "Tên khác", promptText: text },
+      });
+      expect(same.json.purpose).toEqual(lines);
+      const other = await t.call("PATCH", `/prompts/${r.json.id}`, {
+        as: "minhthu",
+        body: { promptText: "Bạn là đầu bếp. Gợi ý ba món ăn từ những nguyên liệu sau đây." },
+      });
+      expect(other.json.purpose).toBeUndefined();
+    });
+
+    it("runs the word filter on the author's line too", async () => {
+      const r = await t.call("POST", "/prompts", {
+        as: "minhthu",
+        body: appPrompt(text, { purpose: "Tạo ảnh khiêu dâm nude porn" }),
+      });
+      expect(r.json.status).toBe("pending_review");
+    });
   });
 });

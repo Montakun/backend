@@ -45,6 +45,7 @@ import {
   skillTypeOut,
   type SkillChip,
 } from "./skills";
+import { PURPOSE_MAX, type Purpose } from "../../shared/purpose";
 
 // ---------------------------------------------------------------------------
 // Feed
@@ -419,6 +420,8 @@ const fields = {
   title: z.string().trim().min(1).max(200),
   promptText: z.string().max(LIMITS.promptMaxChars),
   negativePrompt: z.string().max(LIMITS.promptMaxChars).nullable(),
+  /** What it is for, one line in the language of the prompt; "" lets the LLM write it. */
+  purpose: z.string().trim().max(PURPOSE_MAX),
   lang: promptLangSchema,
   model: z.string().trim().max(80),
   params: paramsSchema,
@@ -436,6 +439,7 @@ export const createPromptSchema = z.object({
   ...fields,
   promptText: fields.promptText.optional(),
   negativePrompt: fields.negativePrompt.optional(),
+  purpose: fields.purpose.optional(),
   lang: fields.lang.optional(),
   model: fields.model.optional(),
   params: fields.params.optional(),
@@ -626,6 +630,7 @@ type LlmCheck = {
   verdict: "valid" | "invalid" | "error";
   reasons: string[];
   summary: string;
+  purpose?: Purpose;
   latencyMs: number;
 };
 
@@ -641,6 +646,7 @@ async function llmCheck(
     negativePrompt?: string | null;
     model: string;
     tags: string[];
+    purpose?: string;
     skill?: ReturnType<typeof skillForCheck>;
   },
 ): Promise<LlmCheck | null> {
@@ -702,12 +708,24 @@ async function holdUnlessChecked<S extends string>(
 }
 
 /**
+ * Adds the LLM's lines for the languages that have none; a line already there (the author's) stays.
+ * Call it before reading updated_at for the verdict: the update moves it.
+ */
+export async function fillPurpose(db: Db, id: string, written: Purpose | undefined) {
+  if (!written?.en && !written?.vi) return;
+  await db.execute(
+    sql`update prompts set purpose = ${JSON.stringify(written)}::jsonb || purpose where id = ${id}`,
+  );
+}
+
+/**
  * After the transaction: keeps the verdict (the author sees the reasons on the ticket, and a
  * later "verify" reuses it) and grants the share reward when it is valid and live. A failure is kept
  * too, so the recheck-prompts job finds it.
  */
 async function recordCheck(deps: AppDeps, authorId: string, id: string, check: LlmCheck | null) {
   if (!check) return;
+  if (check.verdict === "valid") await fillPurpose(deps.db, id, check.purpose);
   const [p] = await deps.db
     .select({ updatedAt: s.prompts.updatedAt })
     .from(s.prompts)
@@ -761,6 +779,7 @@ export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: Cr
         negativePrompt: input.negativePrompt ?? null,
         model,
         tags: input.tags ?? [],
+        ...(input.purpose ? { purpose: input.purpose } : {}),
         ...(input.newSkill && (file || input.newSkill.type === "comfyui_workflow")
           ? {
               skill: skillForCheck(
@@ -793,6 +812,7 @@ export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: Cr
         promptText,
         negativePrompt: input.negativePrompt ?? null,
         lang,
+        purpose: input.purpose ? { [lang]: input.purpose } : {},
         model,
         params: input.params ?? {},
         seed: input.seed ?? null,
@@ -840,7 +860,7 @@ export async function publishInTx(deps: AppDeps, db: Db, id: string, now: Date) 
     .from(s.promptMedia)
     .where(eq(s.promptMedia.promptId, id));
   const verdict = await moderate(deps, db, id, {
-    title: p!.title,
+    title: [p!.title, ...Object.values(p!.purpose)].join("\n"),
     promptText: p!.promptText,
     negativePrompt: p!.negativePrompt,
     tags: tags.map((t) => t.name),
@@ -868,6 +888,23 @@ async function ownPrompt(deps: AppDeps, viewer: SessionUser, id: string) {
   if (!p || p.deletedAt) throw new ApiError(404, "NOT_FOUND", "No such ticket");
   if (p.authorId !== viewer.id) throw new ApiError(403, "FORBIDDEN", "Only the author can do that");
   return p;
+}
+
+/**
+ * The purpose lines after an edit. A new line from the author replaces both (the other language is
+ * written again by the LLM); a changed prompt drops lines that may no longer be true.
+ */
+function nextPurpose(
+  p: Pick<PromptRow, "purpose" | "title" | "promptText">,
+  input: UpdatePromptInput,
+  lang: PromptLang,
+): Purpose {
+  const same = p.purpose[lang] ?? "";
+  if (input.purpose !== undefined && input.purpose !== same)
+    return input.purpose ? { [lang]: input.purpose } : {};
+  const changed = input.promptText !== undefined && input.promptText !== p.promptText;
+  if (!changed) return p.purpose;
+  return input.purpose ? { [lang]: input.purpose } : {};
 }
 
 export async function updatePrompt(
@@ -901,7 +938,10 @@ export async function updatePrompt(
   if (goingToPublish || live)
     assertPublishable({ kind: input.kind ?? p.kind, promptText, model, mediaCount });
   if (goingToPublish && !p.submittedAt) await assertDailyLimit(deps, viewer);
+  const lang = input.lang ?? p.lang;
+  const purpose = nextPurpose(p, input, lang);
   const contentChanged =
+    purpose !== p.purpose ||
     input.title !== undefined ||
     input.promptText !== undefined ||
     input.negativePrompt !== undefined ||
@@ -912,7 +952,7 @@ export async function updatePrompt(
   const check = recheck
     ? await llmCheck(deps, viewer, {
         kind: input.kind ?? p.kind,
-        lang: input.lang ?? p.lang,
+        lang,
         title: input.title ?? p.title,
         promptText,
         negativePrompt:
@@ -927,6 +967,7 @@ export async function updatePrompt(
               .innerJoin(s.tags, eq(s.tags.id, s.promptTags.tagId))
               .where(eq(s.promptTags.promptId, id))
           ).map((t) => t.name),
+        ...(purpose[lang] ? { purpose: purpose[lang] } : {}),
         skill: await sharedSkill(deps, id, viewer.id),
       })
     : null;
@@ -943,6 +984,7 @@ export async function updatePrompt(
         ...(input.promptText !== undefined ? { promptText: input.promptText } : {}),
         ...(input.negativePrompt !== undefined ? { negativePrompt: input.negativePrompt } : {}),
         ...(input.lang ? { lang: input.lang } : {}),
+        purpose,
         ...(input.model !== undefined ? { model: input.model } : {}),
         ...(input.params ? { params: input.params } : {}),
         ...(input.seed !== undefined ? { seed: input.seed } : {}),
