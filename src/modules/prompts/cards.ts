@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { schema as s, type Db } from "../../db";
 import type { Storage } from "../../storage";
 import type { PromptKind, PromptLang, PromptStatus } from "../../shared/core";
+import { purposeOf, type Purpose } from "../../shared/purpose";
 
 export interface Author {
   id: string;
@@ -28,6 +29,8 @@ export interface Card {
   title: string;
   titleTranslations: Partial<Record<PromptLang, string>>;
   lang: PromptLang;
+  /** What it is for, one short line per language; absent when nobody has said yet. */
+  purpose?: Purpose;
   model: string;
   spec: { aspect?: string; seconds?: number; label?: string };
   author: Author;
@@ -61,6 +64,7 @@ export const cardColumns = {
   title: s.prompts.title,
   lang: s.prompts.lang,
   translations: s.prompts.translations,
+  purpose: s.prompts.purpose,
   model: s.prompts.model,
   params: s.prompts.params,
   likeCount: s.prompts.likeCount,
@@ -82,6 +86,7 @@ export type CardRow = {
   title: string;
   lang: PromptLang;
   translations: Partial<Record<PromptLang, { title: string; prompt: string }>>;
+  purpose: Purpose;
   model: string;
   params: Record<string, unknown>;
   likeCount: number;
@@ -176,6 +181,7 @@ export async function buildCards(
   return rows.map((r) => {
     const other: PromptLang = r.lang === "vi" ? "en" : "vi";
     const sp = spec(r.params, r.kind);
+    const purpose = purposeOf({ ...r, promptText: r.excerpt });
     const wide =
       r.params.wide === true || sp.aspect === "16:9" || sp.aspect === "4:3" || sp.aspect === "21:9";
     return {
@@ -189,6 +195,7 @@ export async function buildCards(
         ...(r.translations[other]?.title ? { [other]: r.translations[other]!.title } : {}),
       },
       lang: r.lang,
+      ...(purpose ? { purpose } : {}),
       model: r.model,
       spec: sp,
       author: author({

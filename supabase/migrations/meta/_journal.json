@@ -78,6 +78,13 @@
       "when": 1798093371189,
       "tag": "20261224062251_article_translation",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798105124125,
+      "tag": "20261224093844_card_purpose",
+      "breakpoints": true
     }
   ]
 }

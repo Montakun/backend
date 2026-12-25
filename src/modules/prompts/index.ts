@@ -20,6 +20,7 @@ export {
   canSee,
   detail,
   findPrompt,
+  fillPurpose,
   findPublicPrompt,
   hideAllByAuthor,
   LLM_INVALID,
