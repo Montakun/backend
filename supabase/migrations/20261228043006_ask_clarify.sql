@@ -1,0 +1,1 @@
+ALTER TYPE "public"."ask_mode" ADD VALUE 'clarify';

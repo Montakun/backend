@@ -564,6 +564,12 @@ function mockChat(): ChatModel {
     async reply(input) {
       if (input.text.includes("[fail]")) throw new Error("MOCK_FAILURE");
       const seen = input.images.length ? ` I see ${input.images.length} picture(s).` : "";
+      // The assistant may ask back when a description says nothing (ask/service.ts).
+      if (input.system.includes('{"ask":') && /<<<(something|gì đó)(?!\p{L})/iu.test(input.text))
+        return JSON.stringify({
+          ask: "Do you need a picture or a video?",
+          options: ["A picture", "A video"],
+        });
       const draws = input.system.includes("image_prompt") && !input.text.endsWith("?");
       return JSON.stringify({
         reply: `Mock reply to: ${input.text.slice(0, 80)}.${seen}`,

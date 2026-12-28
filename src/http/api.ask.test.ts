@@ -1,7 +1,14 @@
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { schema as s } from "../db";
-import { askedKind, indexEmbeddings, parseAnswer, questionKey, words } from "../modules/ask";
+import {
+  askedKind,
+  indexEmbeddings,
+  parseAnswer,
+  parseClarify,
+  questionKey,
+  words,
+} from "../modules/ask";
 import { creditBalances } from "../modules/credit";
 import { saveSettings } from "../modules/settings";
 import { createSystemAi, type SystemAi } from "../modules/tryrun";
@@ -11,6 +18,9 @@ import type { AppDeps } from "./types";
 /** The assistant (2026-12-20): hybrid search + skill graph, 10 free answers, then ask before Credit. */
 let t: TestApi;
 let failing = false;
+/** The mock asks back when the prompt allows it. */
+let vague = false;
+const systems: string[] = [];
 const asked: string[] = [];
 const mock = createSystemAi({ AI_PROVIDER: "mock", CF_IMAGE_MODEL: "x", CF_LLM_MODEL: "x" });
 const ai: SystemAi = {
@@ -20,7 +30,10 @@ const ai: SystemAi = {
     model: "mock-chat",
     async reply(input) {
       asked.push(input.text);
+      systems.push(input.system);
       if (failing) throw new Error("down");
+      if (vague && input.system.includes('{"ask":'))
+        return JSON.stringify({ ask: "File or outline?", options: ["A file", "An outline"] });
       return JSON.stringify({
         answer: "Start from [P1] and pair it with [S1]. [P9] does not exist.",
         prompts: [1, 9],
@@ -204,6 +217,101 @@ describe("ask · answers and Credit", () => {
     expect(r.status).toBe(402);
     expect(r.json.error.code).toBe("INSUFFICIENT_CREDIT");
     await saveSettings(t.db, { ask_free_daily: 10 });
+  });
+});
+
+describe("ask · one question back for a vague description", () => {
+  const question = "something for work";
+  const clarified = { asked: "File or outline?", reply: "An outline" };
+  const usedToday = async (as: string) =>
+    (await t.call("GET", "/ask/usage", { as })).json.usedToday as number;
+
+  it("asks back without counting it, then answers the reply and counts that", async () => {
+    vague = true;
+    const before = await usedToday("quanghuy");
+    const back = await t.call("POST", "/ask", {
+      as: "quanghuy",
+      body: { question, canClarify: true },
+    });
+    expect(back.status).toBe(200);
+    expect(back.json).toMatchObject({
+      mode: "clarify",
+      answer: null,
+      clarify: { question: "File or outline?", options: ["A file", "An outline"] },
+      prompts: [],
+      charged: 0,
+    });
+    expect(back.json.usage.usedToday).toBe(before);
+
+    const r = await t.call("POST", "/ask", {
+      as: "quanghuy",
+      body: { question, canClarify: true, clarified },
+    });
+    expect(r.json.mode).toBe("answer");
+    expect(r.json.usage.usedToday).toBe(before + 1);
+    expect(systems.at(-1)).not.toContain('{"ask":');
+    expect(asked.at(-1)).toContain("They replied:\n<<<An outline>>>");
+  });
+
+  it("answers at once when the question back is skipped, and still asks the next person", async () => {
+    const skip = await t.call("POST", "/ask", {
+      as: "quanghuy",
+      body: { question, canClarify: true, clarified: { asked: "File or outline?" } },
+    });
+    expect(skip.json.mode).toBe("answer");
+    expect(skip.json.cached).toBeUndefined();
+    const next = await t.call("POST", "/ask", {
+      as: "minhthu",
+      body: { question, canClarify: true },
+    });
+    expect(next.json.mode).toBe("clarify");
+  });
+
+  it("never asks back a client that cannot show it", async () => {
+    const r = await t.call("POST", "/ask", { as: "minhthu", body: { question: "anything nice" } });
+    expect(r.json.mode).toBe("answer");
+  });
+
+  it("gives the Credit back for the question and charges only the answer", async () => {
+    await saveSettings(t.db, { ask_free_daily: 0 });
+    await setBalance("quanghuy", 2);
+    const body = { question: "help with my job", canClarify: true, useCredit: true };
+    const back = await t.call("POST", "/ask", { as: "quanghuy", body });
+    expect(back.json).toMatchObject({ mode: "clarify", charged: 0 });
+    expect(await balance("quanghuy")).toBe(2);
+    const r = await t.call("POST", "/ask", { as: "quanghuy", body: { ...body, clarified } });
+    expect(r.json).toMatchObject({ mode: "answer", charged: 1 });
+    expect(await balance("quanghuy")).toBe(1);
+    await saveSettings(t.db, { ask_free_daily: 10 });
+  });
+
+  it("stops asking back after ten a day", async () => {
+    const minhthu = await userId("minhthu");
+    await t.db.insert(s.askMessages).values(
+      Array.from({ length: 10 }, () => ({
+        userId: minhthu,
+        question: "x",
+        questionHash: "x",
+        lang: "en",
+        mode: "clarify" as const,
+        createdAt: TEST_NOW,
+      })),
+    );
+    const r = await t.call("POST", "/ask", {
+      as: "minhthu",
+      body: { question: "whatever is good", canClarify: true },
+    });
+    expect(r.json.mode).toBe("answer");
+    vague = false;
+  });
+
+  it("reads the question back and ignores it when there is an answer too", () => {
+    expect(parseClarify('{"ask":"File?","options":["Yes","Yes","No",3]}')).toEqual({
+      question: "File?",
+      options: ["Yes", "No"],
+    });
+    expect(parseClarify('{"ask":"File?","answer":"Use [P1]"}')).toBeNull();
+    expect(parseClarify("Which file?")).toBeNull();
   });
 });
 

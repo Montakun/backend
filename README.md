@@ -140,6 +140,7 @@ Mỗi phiếu nhập vào được LLM hệ thống (model verify) đọc trư�
 - **Skill và workflow** là phiếu loại `agent` kèm `newSkill` (giống skill lấy từ GitHub), nên có sẵn lượt thích, bình luận, tìm kiếm và Credit. File đính kèm chỉ nhận `.md` và `.json` đọc được, tối đa 2 MB, không chứa khóa bí mật (`checkSkillFile`); LLM đọc cả mô tả và phần đầu file.
 - Skill chỉ hiện công khai khi có ít nhất một phiếu đã đăng dùng nó (`isPublicSkill`).
 - `pnpm eval:articles` gửi các bài mẫu (tốt, quảng cáo, rác, lừa đảo) tới LLM thật và so với kết quả mong đợi. Chạy lại mỗi khi sửa tiêu chí hoặc đổi model.
+- `pnpm eval:clarify` gửi các câu tả rõ và câu tả chung chung tới model chat thật, xem Mộc có chỉ hỏi lại câu chung chung không. Chạy lại mỗi khi sửa prompt của trợ lý hoặc đổi model.
 
 ## Lần thử gần nhất
 
