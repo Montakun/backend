@@ -50,11 +50,12 @@ export const embeddings = pgTable(
   ],
 );
 
-export const askMode = pgEnum("ask_mode", ["answer", "search"]);
+export const askMode = pgEnum("ask_mode", ["answer", "search", "clarify"]);
 
 /**
  * One question to the assistant. Free questions per Vietnam day are counted from these rows
- * (mode answer, not cached, not paid); a paid question carries its Credit spend key.
+ * (mode answer, not cached, not paid); a paid question carries its Credit spend key. Mode
+ * clarify is a question back about a vague description (`answer` holds it): never counted.
  */
 export const askMessages = pgTable(
   "ask_messages",

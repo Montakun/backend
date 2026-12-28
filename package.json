@@ -22,7 +22,8 @@
     "cron": "curl -fsS -X POST http://localhost:${PORT:-4000}/api/internal/cron/all",
     "prepare": "husky",
     "eval:embed": "tsx src/modules/ask/eval-cli.ts",
-    "eval:articles": "tsx src/modules/articles/eval-cli.ts"
+    "eval:articles": "tsx src/modules/articles/eval-cli.ts",
+    "eval:clarify": "tsx src/modules/ask/eval-clarify-cli.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1184.0",
