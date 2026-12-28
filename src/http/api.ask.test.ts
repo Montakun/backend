@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { schema as s } from "../db";
 import {
   askedKind,
+  finishAnswer,
   indexEmbeddings,
   parseAnswer,
   parseClarify,
@@ -21,6 +22,8 @@ let failing = false;
 /** The mock asks back when the prompt allows it. */
 let vague = false;
 const systems: string[] = [];
+/** The mock's next answer instead of the usual one. */
+let says: string | null = null;
 const asked: string[] = [];
 const mock = createSystemAi({ AI_PROVIDER: "mock", CF_IMAGE_MODEL: "x", CF_LLM_MODEL: "x" });
 const ai: SystemAi = {
@@ -34,6 +37,7 @@ const ai: SystemAi = {
       if (failing) throw new Error("down");
       if (vague && input.system.includes('{"ask":'))
         return JSON.stringify({ ask: "File or outline?", options: ["A file", "An outline"] });
+      if (says) return says;
       return JSON.stringify({
         answer: "Start from [P1] and pair it with [S1]. [P9] does not exist.",
         prompts: [1, 9],
@@ -312,6 +316,47 @@ describe("ask · one question back for a vague description", () => {
     });
     expect(parseClarify('{"ask":"File?","answer":"Use [P1]"}')).toBeNull();
     expect(parseClarify("Which file?")).toBeNull();
+  });
+});
+
+describe("ask · an answer the model left unfinished", () => {
+  const question = "logo for a bakery";
+  const ask = () => t.call("POST", "/ask", { as: "quanghuy", body: { question } });
+
+  it("is a failed answer when nothing was recommended, and does not count", async () => {
+    says = JSON.stringify({ answer: "Use these sources:", prompts: [], skills: [] });
+    const before = (await t.call("GET", "/ask/usage", { as: "quanghuy" })).json.usedToday;
+    const r = await ask();
+    expect(r.json).toMatchObject({ mode: "search", reason: "model_failed" });
+    expect(r.json.usage.usedToday).toBe(before);
+  });
+
+  it("gets a line for each recommended source", async () => {
+    says = JSON.stringify({ answer: "Use these sources:", prompts: [2, 1], skills: [] });
+    const r = await ask();
+    says = null;
+    expect(r.json.mode).toBe("answer");
+    expect(r.json.answer).toMatch(/^Use these sources:\n\[P1\]: .+\n\[P2\]: .+$/);
+  });
+
+  it("is not reused from the day's cache", async () => {
+    await t.db
+      .update(s.askMessages)
+      .set({ answer: "Use these sources:" })
+      .where(eq(s.askMessages.question, question));
+    const r = await ask();
+    expect(r.json.cached).toBeUndefined();
+    expect(r.json.answer).toContain("Start from [P1]");
+  });
+
+  it("leaves finished answers alone and skips what is already mentioned", () => {
+    const picks = [
+      { cite: "[P1]", name: "One", purpose: { vi: "Làm logo." } },
+      { cite: "[S1]", name: "Two" },
+    ];
+    expect(finishAnswer("Use [P1].", picks, "vi")).toBe("Use [P1].");
+    expect(finishAnswer("Dùng:", picks, "vi")).toBe("Dùng:\n[P1]: Làm logo.\n[S1]: Two");
+    expect(finishAnswer("Use [P1] with:", picks, "en")).toBe("Use [P1] with:\n[S1]: Two");
   });
 });
 
