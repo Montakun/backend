@@ -69,5 +69,5 @@ await Promise.all(
     for (let x = queue.shift(); x; x = queue.shift()) await run(x);
   }),
 );
-console.warn(`\n${SAMPLES.length - wrong}/${SAMPLES.length} as expected (${chat.model})`);
+console.warn(`\n${SAMPLES.length - wrong}/${SAMPLES.length} as expected`);
 process.exitCode = wrong ? 1 : 0;
