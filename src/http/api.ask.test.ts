@@ -276,6 +276,23 @@ describe("ask · one question back for a vague description", () => {
     expect(r.json.mode).toBe("answer");
   });
 
+  it("may also ask where the data is before recommending an automation", async () => {
+    const body = { question: "every morning tell me which orders are late", canClarify: true };
+    await t.call("POST", "/ask", { as: "lananh", body });
+    expect(systems.at(-1)).toContain("ask where the data is now");
+    const where = { asked: "Where is your order list now?", reply: "Google Sheets" };
+    const r = await t.call("POST", "/ask", { as: "lananh", body: { ...body, clarified: where } });
+    expect(r.json.mode).toBe("answer");
+    expect(asked.at(-1)).toContain("They replied:\n<<<Google Sheets>>>");
+  });
+
+  it("tells the model which sources need an API key", async () => {
+    await t.db.update(s.prompts).set({ needs: "key" });
+    await t.call("POST", "/ask", { as: "lananh", body: { question: "sunset over the harbour" } });
+    expect(asked.at(-1)).toMatch(/\[P1\].* · needs an API key\n/);
+    await t.db.update(s.prompts).set({ needs: null });
+  });
+
   it("gives the Credit back for the question and charges only the answer", async () => {
     await saveSettings(t.db, { ask_free_daily: 0 });
     await setBalance("quanghuy", 2);

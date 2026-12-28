@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { schema as s } from "../db";
 import { turnstileVerifier } from "./turnstile";
@@ -482,4 +482,57 @@ describe("Turnstile", () => {
         .status,
     ).toBe(403);
   }, 30_000);
+});
+
+describe("post flow · what it takes to use it", () => {
+  const post = async (as: string, extra: Record<string, unknown>) => {
+    const r = await t.call("POST", "/prompts", {
+      as,
+      body: ticket([], { kind: "agent", title: "Needs", model: "Claude", ...extra }),
+    });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    return r.json as { id: string; slug: string };
+  };
+  const needsOf = async (slug: string, as?: string) =>
+    (await t.call("GET", `/prompts/${slug}`, { as })).json.needs;
+  const plain = "Rewrite the text I paste as a polite payment reminder.";
+
+  it("guesses it when a post goes live, and again when the text changes", async () => {
+    const p = await post("quanghuy", { promptText: plain });
+    expect(await needsOf(p.slug)).toBe("chat");
+    const patch = (body: unknown) => t.call("PATCH", `/prompts/${p.id}`, { as: "quanghuy", body });
+    expect((await patch({ promptText: `${plain}\nGet an API key at exa.ai.` })).json.needs).toBe(
+      "key",
+    );
+    expect((await patch({ needs: "tool" })).json.needs).toBe("tool");
+    expect((await patch({ title: "Needs, renamed" })).json.needs).toBe("tool");
+    expect((await patch({ needs: null })).json.needs).toBe("key");
+  });
+
+  it("keeps the author's choice, and leaves a draft open until it is published", async () => {
+    const chosen = await post("quanghuy", { promptText: plain, needs: "key" });
+    expect(await needsOf(chosen.slug)).toBe("key");
+    const draft = await post("quanghuy", { promptText: plain, publish: false });
+    expect(await needsOf(draft.slug, "quanghuy")).toBeUndefined();
+    await t.call("PATCH", `/prompts/${draft.id}`, { as: "quanghuy", body: { publish: true } });
+    expect(await needsOf(draft.slug)).toBe("chat");
+  });
+
+  it("refuses other values", async () => {
+    const r = await t.call("POST", "/prompts", {
+      as: "quanghuy",
+      body: ticket([], { kind: "agent", needs: "unknown" }),
+    });
+    expect(r.status).toBe(400);
+  });
+
+  it("fills in older posts with the cron job, once", async () => {
+    const p = await post("quanghuy", { promptText: plain });
+    await t.db.update(s.prompts).set({ needs: null }).where(eq(s.prompts.id, p.id));
+    const fill = async () =>
+      (await t.call("POST", "/internal/cron/fill-needs")).json.processed as number;
+    expect(await fill()).toBeGreaterThan(0);
+    expect(await needsOf(p.slug)).toBe("chat");
+    expect(await fill()).toBe(0);
+  });
 });

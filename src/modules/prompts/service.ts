@@ -43,8 +43,10 @@ import {
   skillForCheck,
   skillTypeIn,
   skillTypeOut,
+  type SharedSkill,
   type SkillChip,
 } from "./skills";
+import { guessNeeds, NEEDS } from "../../shared/needs";
 import { PURPOSE_MAX, type Purpose } from "../../shared/purpose";
 
 // ---------------------------------------------------------------------------
@@ -422,6 +424,8 @@ const fields = {
   negativePrompt: z.string().max(LIMITS.promptMaxChars).nullable(),
   /** What it is for, one line in the language of the prompt; "" lets the LLM write it. */
   purpose: z.string().trim().max(PURPOSE_MAX),
+  /** What it takes to use it; null lets the site work it out. */
+  needs: z.enum(NEEDS).nullable(),
   lang: promptLangSchema,
   model: z.string().trim().max(80),
   params: paramsSchema,
@@ -440,6 +444,7 @@ export const createPromptSchema = z.object({
   promptText: fields.promptText.optional(),
   negativePrompt: fields.negativePrompt.optional(),
   purpose: fields.purpose.optional(),
+  needs: fields.needs.optional(),
   lang: fields.lang.optional(),
   model: fields.model.optional(),
   params: fields.params.optional(),
@@ -647,7 +652,7 @@ async function llmCheck(
     model: string;
     tags: string[];
     purpose?: string;
-    skill?: ReturnType<typeof skillForCheck>;
+    skill?: SharedSkill;
   },
 ): Promise<LlmCheck | null> {
   if (!deps.env.publishVerify) return null;
@@ -769,6 +774,10 @@ export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: Cr
   const file = input.newSkill
     ? await checkSkillFile(deps, viewer, input.newSkill, promptText)
     : undefined;
+  const skill =
+    input.newSkill && (file || input.newSkill.type === "comfyui_workflow")
+      ? skillForCheck(skillTypeIn(input.newSkill.type), input.newSkill.description, file)
+      : undefined;
   // Outside the transaction: the LLM can take seconds.
   const check = input.publish
     ? await llmCheck(deps, viewer, {
@@ -780,15 +789,7 @@ export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: Cr
         model,
         tags: input.tags ?? [],
         ...(input.purpose ? { purpose: input.purpose } : {}),
-        ...(input.newSkill && (file || input.newSkill.type === "comfyui_workflow")
-          ? {
-              skill: skillForCheck(
-                skillTypeIn(input.newSkill.type),
-                input.newSkill.description,
-                file,
-              ),
-            }
-          : {}),
+        ...(skill ? { skill } : {}),
       })
     : null;
   const now = deps.now();
@@ -813,6 +814,7 @@ export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: Cr
         negativePrompt: input.negativePrompt ?? null,
         lang,
         purpose: input.purpose ? { [lang]: input.purpose } : {},
+        needs: input.needs ?? null,
         model,
         params: input.params ?? {},
         seed: input.seed ?? null,
@@ -834,7 +836,7 @@ export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: Cr
         db,
         viewer.id,
         id,
-        await publishInTx(deps, db, id, now),
+        await publishInTx(deps, db, id, now, skill),
         check,
       );
     return { id, slug, serial, status };
@@ -844,7 +846,14 @@ export async function createPrompt(deps: AppDeps, viewer: SessionUser, input: Cr
 }
 
 /** Moves a draft to published or pending_review; counts toward the daily limit. */
-export async function publishInTx(deps: AppDeps, db: Db, id: string, now: Date) {
+export async function publishInTx(
+  deps: AppDeps,
+  db: Db,
+  id: string,
+  now: Date,
+  /** The workflow or file shared with it, which may need more than the prompt itself. */
+  skill?: SharedSkill,
+) {
   const [p] = await db.select().from(s.prompts).where(eq(s.prompts.id, id));
   const tags = await db
     .select({ name: s.tags.name })
@@ -870,6 +879,7 @@ export async function publishInTx(deps: AppDeps, db: Db, id: string, now: Date) 
     .update(s.prompts)
     .set({
       status: verdict.status,
+      needs: p!.needs ?? guessNeeds({ ...p!, skill }),
       moderationFlags: verdict.flags,
       submittedAt: p!.submittedAt ?? now,
       publishedAt: verdict.status === "published" ? (p!.publishedAt ?? now) : p!.publishedAt,
@@ -948,7 +958,13 @@ export async function updatePrompt(
     input.tags !== undefined ||
     input.media !== undefined;
   const recheck = goingToPublish || (live && contentChanged);
+  // A guess made for the old text may be wrong for the new one.
+  const needsStale =
+    (input.promptText !== undefined && input.promptText !== p.promptText) ||
+    (input.model !== undefined && input.model !== p.model) ||
+    (input.kind !== undefined && input.kind !== p.kind);
   if (input.newSkill) await checkSkillFile(deps, viewer, input.newSkill, promptText);
+  const skill = recheck || needsStale ? await sharedSkill(deps, id, viewer.id) : undefined;
   const check = recheck
     ? await llmCheck(deps, viewer, {
         kind: input.kind ?? p.kind,
@@ -968,7 +984,7 @@ export async function updatePrompt(
               .where(eq(s.promptTags.promptId, id))
           ).map((t) => t.name),
         ...(purpose[lang] ? { purpose: purpose[lang] } : {}),
-        skill: await sharedSkill(deps, id, viewer.id),
+        skill,
       })
     : null;
   const now = deps.now();
@@ -985,6 +1001,16 @@ export async function updatePrompt(
         ...(input.negativePrompt !== undefined ? { negativePrompt: input.negativePrompt } : {}),
         ...(input.lang ? { lang: input.lang } : {}),
         purpose,
+        ...(input.needs !== undefined || needsStale
+          ? {
+              needs:
+                input.needs ??
+                // A draft gets its guess when it is published.
+                (live
+                  ? guessNeeds({ kind: input.kind ?? p.kind, model, promptText, skill })
+                  : null),
+            }
+          : {}),
         ...(input.model !== undefined ? { model: input.model } : {}),
         ...(input.params ? { params: input.params } : {}),
         ...(input.seed !== undefined ? { seed: input.seed } : {}),
@@ -1000,7 +1026,13 @@ export async function updatePrompt(
     if (input.media) await setMedia(db, id, input.media);
     // Publishing a draft, or editing a live ticket, runs the automatic check again.
     if (recheck)
-      await holdUnlessChecked(db, viewer.id, id, await publishInTx(deps, db, id, now), check);
+      await holdUnlessChecked(
+        db,
+        viewer.id,
+        id,
+        await publishInTx(deps, db, id, now, skill),
+        check,
+      );
   });
   await recordCheck(deps, viewer.id, id, check);
   return (await detail(deps, viewer, { id }))!;
