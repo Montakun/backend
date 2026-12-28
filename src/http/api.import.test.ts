@@ -128,7 +128,9 @@ describe("content import · what a skill is for", () => {
     const purpose = { en: "Turn notes into a flow chart.", vi: "Biến ghi chú thành lưu đồ." };
     const r = await add(item(2, { check: { verdict: "valid", purpose } }));
     expect((await t.get(`/prompts/${r.slug}`)).json.purpose).toEqual(purpose);
-    expect((await t.get("/skills/diagram-2")).json.skill.purpose).toEqual(purpose);
+    const { skill } = (await t.get("/skills/diagram-2")).json;
+    expect(skill.purpose).toEqual(purpose);
+    expect(skill.needs).toBe("chat");
   });
 });
 

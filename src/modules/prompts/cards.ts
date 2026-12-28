@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { schema as s, type Db } from "../../db";
 import type { Storage } from "../../storage";
 import type { PromptKind, PromptLang, PromptStatus } from "../../shared/core";
+import { publicNeeds, type Needs, type StoredNeeds } from "../../shared/needs";
 import { purposeOf, type Purpose } from "../../shared/purpose";
 
 export interface Author {
@@ -31,6 +32,8 @@ export interface Card {
   lang: PromptLang;
   /** What it is for, one short line per language; absent when nobody has said yet. */
   purpose?: Purpose;
+  /** What it takes to use it: only a chat app, a tool of its own, or an API key. Absent if unclear. */
+  needs?: Needs;
   model: string;
   spec: { aspect?: string; seconds?: number; label?: string };
   author: Author;
@@ -65,6 +68,7 @@ export const cardColumns = {
   lang: s.prompts.lang,
   translations: s.prompts.translations,
   purpose: s.prompts.purpose,
+  needs: s.prompts.needs,
   model: s.prompts.model,
   params: s.prompts.params,
   likeCount: s.prompts.likeCount,
@@ -87,6 +91,7 @@ export type CardRow = {
   lang: PromptLang;
   translations: Partial<Record<PromptLang, { title: string; prompt: string }>>;
   purpose: Purpose;
+  needs: StoredNeeds | null;
   model: string;
   params: Record<string, unknown>;
   likeCount: number;
@@ -196,6 +201,7 @@ export async function buildCards(
       },
       lang: r.lang,
       ...(purpose ? { purpose } : {}),
+      ...publicNeeds(r.needs),
       model: r.model,
       spec: sp,
       author: author({

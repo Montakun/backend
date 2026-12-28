@@ -6,6 +6,7 @@ import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { foldDiacritics } from "../../shared/core";
 import { slugify } from "../../db/seed-data";
 import { author, type Author } from "./cards";
+import { publicNeeds, type Needs, type StoredNeeds } from "../../shared/needs";
 import type { Purpose } from "../../shared/purpose";
 
 /** API skill types; the database calls a ComfyUI workflow just "workflow". */
@@ -40,6 +41,8 @@ export interface Skill extends SkillChip {
   description: string;
   /** What it does, one short line per language, when known. */
   purpose?: Purpose;
+  /** What it takes to use it, from the same post as `purpose`. */
+  needs?: Needs;
   promptCount: number;
   createdBy: Author | null;
   author: SkillAuthor | null;
@@ -174,6 +177,8 @@ export const skillForCheck = (kind: DbKind, description: string | null, file?: s
   ...(file ? { file } : {}),
 });
 
+export type SharedSkill = ReturnType<typeof skillForCheck>;
+
 /** Owner of a github.com URL, e.g. https://github.com/openclaw/x/blob/… → openclaw. */
 export function githubOwner(url: string | null | undefined) {
   const m = url?.match(/^https:\/\/github\.com\/([A-Za-z0-9-]{1,39})\/([\w.-]{1,100})(?:[/?#]|$)/);
@@ -216,6 +221,10 @@ const skillPurpose = sql<Purpose | null>`(select p.purpose from prompt_skills ps
   where ps.skill_id = ${s.skills.id} and p.source_url = ${s.skills.url}
     and p.status = 'published' and p.deleted_at is null limit 1)`;
 
+const skillNeeds = sql<StoredNeeds | null>`(select p.needs from prompt_skills ps join prompts p on p.id = ps.prompt_id
+  where ps.skill_id = ${s.skills.id} and p.source_url = ${s.skills.url}
+    and p.status = 'published' and p.deleted_at is null limit 1)`;
+
 const skillColumns = {
   id: s.skills.id,
   slug: s.skills.slug,
@@ -223,6 +232,7 @@ const skillColumns = {
   kind: s.skills.kind,
   description: s.skills.description,
   purpose: skillPurpose,
+  needs: skillNeeds,
   url: s.skills.url,
   fileKey: s.skills.fileKey,
   skillAuthorName: s.skills.authorName,
@@ -243,6 +253,7 @@ type SkillRow = {
   kind: DbKind;
   description: string | null;
   purpose: Purpose | null;
+  needs: StoredNeeds | null;
   url: string | null;
   fileKey: string | null;
   skillAuthorName: string | null;
@@ -279,6 +290,7 @@ function toSkill(deps: AppDeps, r: SkillRow, full = false): Skill {
     type: skillTypeOut(r.kind),
     description: r.description ?? "",
     ...(r.purpose?.en || r.purpose?.vi ? { purpose: r.purpose } : {}),
+    ...publicNeeds(r.needs),
     promptCount: r.promptCount,
     createdBy:
       r.authorId && r.authorHandle

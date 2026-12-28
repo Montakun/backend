@@ -5,7 +5,7 @@ import { parseClarify, systemPrompt } from "./service";
 /**
  * pnpm eval:clarify
  * Sends clear and vague descriptions to the real chat model and checks that only the vague ones
- * get a question back. Run it after changing the assistant's prompt or model.
+ * and the ones that leave out where the data is get a question back. Run it after changing the assistant's prompt or model.
  * Needs CHAT_URL, or AI_PROVIDER=cloudflare with CF_ACCOUNT_ID + CF_AI_TOKEN (.env).
  */
 try {
@@ -14,7 +14,9 @@ try {
   // no .env
 }
 
-const SAMPLES: { text: string; lang: "en" | "vi"; vague: boolean }[] = [
+const WHERE = /đâu|where|which (?:app|tool|software)|nào/i;
+/** `data`: the question back must be about where the data is. */
+const SAMPLES: { text: string; lang: "en" | "vi"; vague: boolean; data?: RegExp }[] = [
   { text: "mình cần làm gì đó cho công việc", lang: "vi", vague: true },
   { text: "giúp mình làm bài thuyết trình", lang: "vi", vague: true },
   { text: "làm ảnh đẹp", lang: "vi", vague: true },
@@ -27,6 +29,17 @@ const SAMPLES: { text: string; lang: "en" | "vi"; vague: boolean }[] = [
   { text: "slide PowerPoint báo cáo doanh thu quý cho sếp", lang: "vi", vague: false },
   { text: "Drone video over rice terraces at sunrise", lang: "en", vague: false },
   { text: "logo for a small coffee shop", lang: "en", vague: false },
+  { text: "mỗi sáng muốn biết đơn nào giao trễ", lang: "vi", vague: true, data: WHERE },
+  { text: "tự động nhắc khách chưa trả tiền", lang: "vi", vague: true, data: WHERE },
+  { text: "cuối ngày gửi mình báo cáo doanh thu của shop", lang: "vi", vague: true, data: WHERE },
+  { text: "tell me every morning which orders are late", lang: "en", vague: true, data: WHERE },
+  {
+    text: "mỗi sáng đọc Google Sheets đơn hàng rồi báo đơn nào giao trễ",
+    lang: "vi",
+    vague: false,
+  },
+  { text: "summarise my unread Gmail every morning", lang: "en", vague: false },
+  { text: "viết email xin lỗi khách vì giao hàng trễ", lang: "vi", vague: false },
 ];
 const SOURCES = `[P1] image · Midjourney · "Minimal festival poster" · tags: poster
 <<<Minimal poster for a music festival, two colours, large type>>>
@@ -52,7 +65,7 @@ const run = async (x: (typeof SAMPLES)[number]) => {
       images: [],
     });
     const back = parseClarify(raw);
-    const ok = Boolean(back) === x.vague;
+    const ok = Boolean(back) === x.vague && (!x.data || x.data.test(back?.question ?? ""));
     if (!ok) wrong++;
     console.warn(
       `${ok ? "ok   " : "WRONG"} ${x.text}\n      ${back ? `${back.question} (${back.options.join(" / ")})` : "answered"}`,

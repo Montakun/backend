@@ -195,3 +195,27 @@ describe("migration runner", () => {
     expect(rows[2]!.handle).toBe("user");
   });
 });
+
+it("says what it takes to use the posts already online, unless their author has", async () => {
+  const lines = readFileSync(
+    join(supabaseDir(), "migrations", "20261228083000_prompt_needs_backfill.sql"),
+    "utf8",
+  );
+  const [key, chat] = ["key", "chat"].map(
+    (n) => new RegExp(`needs = '${n}'[^']*'([0-9a-f-]{36})'`).exec(lines)![1]!,
+  );
+  await db.exec(`
+    insert into prompts (id, slug, author_id, kind, title, prompt_text, lang, model, status, needs, updated_at)
+    values
+      ('${key}', 'needs-key', '${UID}', 'agent', 'A', 'x', 'en', 'claude', 'published', null, '2026-12-01'),
+      ('${chat}', 'needs-chosen', '${UID}', 'agent', 'B', 'x', 'en', 'claude', 'published', 'tool', '2026-12-01');
+  `);
+  await db.exec(lines);
+  const { rows } = await db.query(
+    `select slug, needs, updated_at = '2026-12-01' as same from prompts where slug like 'needs-%' order by slug`,
+  );
+  expect(rows).toEqual([
+    { slug: "needs-chosen", needs: "tool", same: true },
+    { slug: "needs-key", needs: "key", same: true },
+  ]);
+});

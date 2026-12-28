@@ -14,6 +14,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { profiles } from "./accounts";
+import type { StoredNeeds } from "../../shared/needs";
 import { deletedAt, id, timestamps, tsvector } from "./_shared";
 
 export const promptKind = pgEnum("prompt_kind", ["image", "video", "app", "agent"]);
@@ -58,6 +59,8 @@ export const prompts = pgTable(
       .$type<Partial<Record<"en" | "vi", string>>>()
       .notNull()
       .default(sql`'{}'::jsonb`),
+    /** What it takes to use it (shared/needs.ts), shown on cards. Null until it is first published. */
+    needs: text("needs").$type<StoredNeeds>(),
     model: text("model").notNull(),
     params: jsonb("params")
       .$type<Record<string, unknown>>()
