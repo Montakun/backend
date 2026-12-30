@@ -156,6 +156,8 @@ Chưa có lần nào thì API không trả `lastTried`; không lấy ngày đăn
 
 `POST /api/uploads` kiểm tra loại và dung lượng theo `LIMITS` (ảnh 20 MB, video 100 MB và 60 giây, avatar 2 MB, cover 5 MB, file skill 10 MB) trước khi ký URL. Có `R2_*` thì trả presigned PUT của R2; không có thì trả URL local ký HMAC. Khi nhận file local, backend kiểm tra chữ ký, kích thước (đọc tối đa đúng số byte đã ký, kể cả khi body gửi dạng chunked) và magic bytes, và mỗi key chỉ ghi được một lần; khi trả file thì dùng `Content-Type` đã lưu lúc ký, kèm `X-Content-Type-Options: nosniff`. Ở production mà không có R2, backend đòi `UPLOAD_SIGNING_SECRET` (hoặc `SESSION_SECRET`) dài ít nhất 32 ký tự. Body JSON của mọi request khác tối đa 1 MB.
 
+Thư viện của Montakun Video dùng `purpose: "library"`: mp4, webm, mov, png, jpg, webp, gif, mp3, wav, tối đa 200 MB. Sau khi PUT xong, trình duyệt gọi `POST /api/assets` với `key` cùng kích thước, thời lượng và `thumbnailKey` (cũng là một file `library`). Backend kiểm tra file đã nằm trong kho và đúng dung lượng đã ký, rồi tạo dòng `assets`. Gọi lại với cùng `key` trả về asset cũ.
+
 ## Gen clip (Montakun Video)
 
 - `POST /api/generate` `{ prompt, duration, aspect }` (3–500 ký tự, 5 hoặc 8 giây, `9:16` hoặc `16:9`) tạo job rồi gửi cho provider mặc định. Trả 201 kèm job; provider từ chối thì job là `failed`. Không có provider nào dùng được thì 503 `PROVIDER_UNAVAILABLE` và không tạo job.
@@ -191,6 +193,7 @@ src/
     articles/         bài viết về AI: đăng, sửa, LLM đọc duyệt, báo cáo, hàng chờ admin
     settings/         app_settings (mốc, thời gian giữ, trần tháng…)
     uploads/          /uploads (R2 hoặc đĩa local)
+    assets/           thư viện của Montakun Video: ghi nhận file đã upload
     video/            provider adapter (mock), job gen clip; quota, budget làm sau
   db/                 schema Drizzle, kết nối PGlite/Postgres, migrate, seed
   storage/            R2, lưu local, giới hạn file

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { schema as s, type Db } from "../../db";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { objectKey } from "../../storage";
+import { publicAsset } from "../assets";
 import { downloadClip } from "./clip";
 import {
   promptHash,
@@ -81,15 +82,7 @@ async function publicJob(deps: AppDeps, job: Job) {
     duration: input.duration,
     aspect: input.aspect,
     error: job.errorCode ? { code: job.errorCode } : null,
-    asset: asset
-      ? {
-          id: asset.id,
-          name: asset.name,
-          mime: asset.mime,
-          durationSec: asset.durationSec,
-          url: deps.storage.publicUrl(asset.storageKey),
-        }
-      : null,
+    asset: asset ? publicAsset(deps, asset) : null,
     createdAt: job.createdAt.toISOString(),
     finishedAt: job.finishedAt?.toISOString() ?? null,
   };

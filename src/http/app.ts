@@ -49,6 +49,7 @@ import {
   userRoutes,
 } from "../modules/social";
 import { promptTrialRoutes } from "../modules/trials";
+import { assetRoutes } from "../modules/assets";
 import { uploadRoutes } from "../modules/uploads";
 import { createStorage, type Storage } from "../storage";
 import { blockedAtEdge, edgeClientIp, ipBucket } from "./edge";
@@ -363,6 +364,7 @@ export function createApi(options: ApiOptions = {}) {
     .route("/notifications", notificationRoutes)
     .route("/credit", creditRoutes)
     .route("/uploads", uploadRoutes)
+    .route("/assets", assetRoutes)
     .route("/samples", sampleRoutes)
     .route("/generate", generateRoutes)
     .route("/jobs", jobRoutes)
