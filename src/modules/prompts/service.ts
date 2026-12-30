@@ -34,6 +34,7 @@ import {
   type CardWithStatus,
   type Media,
 } from "./cards";
+import { canTranslate, otherLang } from "./translate";
 import { mixFeed } from "./mix";
 import {
   checkSkillFile,
@@ -239,6 +240,8 @@ export interface Detail extends Card {
   skills: SkillChip[];
   tags: string[];
   remixOf?: Card;
+  /** No translation yet, but POST /prompts/:id/translation can make one. */
+  canTranslate: boolean;
   remixChain: Card[];
   related: Card[];
   creditEarned?: number;
@@ -332,7 +335,7 @@ export async function detail(
         ).map((u) => [u.key, u.size] as const)
       : [],
   );
-  const other: PromptLang = p.lang === "vi" ? "en" : "vi";
+  const other = otherLang(p.lang);
   const translated = p.translations[other]?.prompt;
   const params = Object.fromEntries(
     Object.entries(p.params).filter(
@@ -344,6 +347,7 @@ export async function detail(
     promptText: p.promptText,
     ...(p.negativePrompt ? { negativePrompt: p.negativePrompt } : {}),
     ...(translated ? { translation: { lang: other, text: translated } } : {}),
+    canTranslate: !translated && canTranslate(deps, p),
     params,
     ...(p.seed != null ? { seed: p.seed } : {}),
     copyCount: p.copyCount,
@@ -1001,6 +1005,12 @@ export async function updatePrompt(
         ...(input.negativePrompt !== undefined ? { negativePrompt: input.negativePrompt } : {}),
         ...(input.lang ? { lang: input.lang } : {}),
         purpose,
+        // A translation of the old text would now say something else.
+        ...((input.promptText !== undefined && input.promptText !== p.promptText) ||
+        (input.title !== undefined && input.title !== p.title) ||
+        (input.lang && input.lang !== p.lang)
+          ? { translations: {} }
+          : {}),
         ...(input.needs !== undefined || needsStale
           ? {
               needs:
