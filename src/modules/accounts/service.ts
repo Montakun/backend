@@ -19,6 +19,7 @@ const toSession = (p: ProfileRow): SessionUser => ({
   role: p.role,
   status: p.status,
   locale: p.locale,
+  videoNews: p.videoNewsAt !== null,
 });
 
 /**
@@ -98,6 +99,8 @@ export interface Viewer {
   locale: PromptLang;
   /** tryRunCost: Credit one try-run takes, so the UI can show runs left = floor(available / cost). */
   credit: { available: number; pending: number; tryRunCost: number };
+  /** Asked to be told when Montakun Video opens. */
+  videoNews: boolean;
   unreadNotifications: number;
 }
 
@@ -114,6 +117,7 @@ export async function viewerOf(deps: AppDeps, user: SessionUser): Promise<Viewer
     role: user.role,
     locale: user.locale === "vi" ? "vi" : "en",
     credit,
+    videoNews: user.videoNews,
     unreadNotifications: unread,
   };
 }
@@ -129,6 +133,7 @@ export async function updateMe(
     avatarUrl?: string | null;
     coverUrl?: string | null;
     locale?: PromptLang;
+    videoNews?: boolean;
   },
 ) {
   if (patch.handle && patch.handle.toLowerCase() !== user.handle.toLowerCase()) {
@@ -154,6 +159,10 @@ export async function updateMe(
         ...(patch.avatarUrl !== undefined ? { avatarUrl: patch.avatarUrl } : {}),
         ...(patch.coverUrl !== undefined ? { coverUrl: patch.coverUrl } : {}),
         ...(patch.locale ? { locale: patch.locale } : {}),
+        // Asking twice keeps the first date: who asked first can be told first.
+        ...(patch.videoNews !== undefined && patch.videoNews !== user.videoNews
+          ? { videoNewsAt: patch.videoNews ? deps.now() : null }
+          : {}),
       })
       .where(eq(s.profiles.id, user.id))
       .returning();
@@ -171,7 +180,10 @@ export async function deleteMe(deps: AppDeps, user: SessionUser, confirmHandle: 
     throw new ApiError(400, "BAD_REQUEST", "Type your handle to confirm");
   await deps.db.transaction(async (t) => {
     const db = t as unknown as Db;
-    await db.update(s.profiles).set({ status: "deleted" }).where(eq(s.profiles.id, user.id));
+    await db
+      .update(s.profiles)
+      .set({ status: "deleted", videoNewsAt: null })
+      .where(eq(s.profiles.id, user.id));
     await hideAllByAuthor(db, user.id);
     await hideArticlesByAuthor(db, user.id);
     await revokePendingForUser(db, user.id);

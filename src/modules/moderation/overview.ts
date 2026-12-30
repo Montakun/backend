@@ -29,7 +29,8 @@ export async function overview(deps: AppDeps) {
         count(*) filter (where p.status = 'banned') as "banned",
         count(*) filter (where ${member} and exists (
           select 1 from prompts x where x.author_id = p.id and x.status = 'published' and x.deleted_at is null
-        )) as "contributors"
+        )) as "contributors",
+        count(*) filter (where ${member} and p.video_news_at is not null) as "videoNews"
       from profiles p`),
     rowsOf<{ kind: string; status: string; n: string | number; skill: string | number }>(
       db,

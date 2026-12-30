@@ -39,6 +39,8 @@ export const accountRoutes = new Hono<AppEnv>()
         avatarUrl: url.nullable().optional(),
         coverUrl: url.nullable().optional(),
         locale: promptLangSchema.optional(),
+        /** Tell me when Montakun Video opens. */
+        videoNews: z.boolean().optional(),
       }),
     );
     return c.json({ viewer: await updateMe(c.get("deps"), user, patch) });
@@ -79,6 +81,7 @@ export const devRoutes = new Hono<AppEnv>()
         role: p.role,
         status: p.status,
         locale: p.locale,
+        videoNews: p.videoNewsAt !== null,
       }),
     });
   })

@@ -120,6 +120,13 @@
       "when": 1798649223023,
       "tag": "20261230164703_paid_video_providers",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798655241783,
+      "tag": "20261230182721_video_news",
+      "breakpoints": true
     }
   ]
 }
