@@ -8,6 +8,7 @@ import {
   VideoProviderError,
   type VideoProvider,
 } from "../modules/video";
+import { saveSettings } from "../modules/settings";
 import { createStorage } from "../storage";
 import { createTestApi, type TestApi } from "../test/api";
 
@@ -30,6 +31,7 @@ describe("with the mock provider", () => {
         mock: () => createMockProvider({ durationMs: 10_000, now: () => t.now().getTime() }),
       },
     });
+    await saveSettings(t.db, { user_daily_quota: 1_000 });
   }, 60_000);
 
   it("runs a job to a clip in the owner's library", async () => {
@@ -136,6 +138,7 @@ describe("with a provider that misbehaves", () => {
       storage,
       videoFactories: { mock: () => ({ name: "mock", submit, check }) },
     });
+    await saveSettings(t.db, { user_daily_quota: 1_000 });
   }, 60_000);
   beforeEach(() => {
     submit.mockReset().mockResolvedValue({ externalId: "ext-1" });

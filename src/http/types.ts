@@ -26,6 +26,7 @@ export type ErrorCode =
   | "CHAT_FULL"
   | "UPSTREAM_FAILED"
   | "PROVIDER_UNAVAILABLE"
+  | "QUOTA_EXCEEDED"
   | "OVERLOADED"
   | "INTERNAL";
 

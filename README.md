@@ -163,6 +163,7 @@ Thư viện của Montakun Video dùng `purpose: "library"`: mp4, webm, mov, png
 - `POST /api/generate` `{ prompt, duration, aspect }` (3–500 ký tự, 5 hoặc 8 giây, `9:16` hoặc `16:9`) tạo job rồi gửi cho provider mặc định. Trả 201 kèm job; provider từ chối thì job là `failed`. Không có provider nào dùng được thì 503 `PROVIDER_UNAVAILABLE` và không tạo job.
 - `GET /api/jobs/:id` (chỉ chủ job) vừa trả trạng thái vừa hỏi provider, tối đa 3 giây một lần cho mỗi job dù bao nhiêu tab đang poll. Khi xong, backend chép clip vào kho file (`u/<người dùng>/<asset>.mp4`) và thêm vào `assets`.
 - Trạng thái: `queued → running → done | failed | canceled`. Lỗi trả về trong `error.code`: `PROMPT_BLOCKED`, `PROVIDER_UNAVAILABLE`, `PROVIDER_ERROR` hoặc `TIMEOUT`. Provider tạm không trả lời thì job vẫn `running` và lần poll sau hỏi lại.
+- **Quota:** 10 clip mỗi người, 30 clip mỗi team một ngày theo giờ Việt Nam (`user_daily_quota`, `team_daily_quota` trong `app_settings`; `teams.daily_quota` đè mức chung của team). Hết lượt thì 429 `QUOTA_EXCEEDED` kèm `scope`, `limit`, `resetAt`. Job lỗi được trả lại lượt. `GET /api/generate` cho biết còn bao nhiêu.
 - Mock: chạy 8–15 giây, prompt có `#fail` thì lỗi, clip mẫu nằm trong `samples/`.
 
 ## Chống lạm dụng và kiểm duyệt
@@ -194,7 +195,7 @@ src/
     settings/         app_settings (mốc, thời gian giữ, trần tháng…)
     uploads/          /uploads (R2 hoặc đĩa local)
     assets/           thư viện của Montakun Video: ghi nhận file đã upload
-    video/            provider adapter (mock), job gen clip; quota, budget làm sau
+    video/            provider adapter (mock), job gen clip, quota; budget làm sau
   db/                 schema Drizzle, kết nối PGlite/Postgres, migrate, seed
   storage/            R2, lưu local, giới hạn file
   shared/             core (luật Credit, số phiếu, giờ VN…) và timeline: bản gốc, frontend chép lại

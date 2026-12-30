@@ -5,6 +5,7 @@ import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { objectKey } from "../../storage";
 import { publicAsset } from "../assets";
 import { downloadClip } from "./clip";
+import { quotaLimits, returnQuota, takeQuota } from "./quota";
 import {
   promptHash,
   toVideoProviderError,
@@ -56,12 +57,21 @@ async function find(deps: AppDeps, id: string): Promise<Job | undefined> {
   return job;
 }
 
+const inTransaction = <T>(deps: AppDeps, run: (tx: Db) => Promise<T>) =>
+  deps.db.transaction((tx) => run(tx as unknown as Db));
+
+/** Ends a job without a clip. The person gets the clip back in today's quota. */
 async function fail(deps: AppDeps, job: Job, code: ProviderErrorCode, message: string) {
   console.error("generation failed", job.id, code, message);
-  const failed = await move(deps.db, job, "failed", {
-    errorCode: code,
-    errorMessage: message,
-    finishedAt: deps.now(),
+  const failed = await inTransaction(deps, async (tx) => {
+    const moved = await move(tx, job, "failed", {
+      errorCode: code,
+      errorMessage: message,
+      countsQuota: false,
+      finishedAt: deps.now(),
+    });
+    if (moved && job.countsQuota) await returnQuota(tx, job);
+    return moved;
   });
   return failed ?? (await find(deps, job.id))!;
 }
@@ -88,7 +98,7 @@ async function publicJob(deps: AppDeps, job: Job) {
   };
 }
 
-/** POST /api/generate: stores the job as queued, then hands it to the default provider. */
+/** POST /api/generate: counts and stores the job as queued, then hands it to the provider. */
 export async function startJob(deps: AppDeps, user: SessionUser, input: GenerateInput) {
   const provider = await deps.videoProviders.default().catch((err: unknown) => {
     if (!(err instanceof VideoProviderError)) throw err;
@@ -101,24 +111,30 @@ export async function startJob(deps: AppDeps, user: SessionUser, input: Generate
     .where(eq(s.providerConfig.name, provider.name));
   const model = config?.modelId ?? provider.name;
   const quality = "draft";
-  const [job] = await deps.db
-    .insert(s.generationJobs)
-    .values({
-      ownerId: user.id,
-      provider: provider.name,
-      model,
-      input,
-      promptHash: promptHash({
-        prompt: input.prompt,
+  const limits = await quotaLimits(deps.db, user.id);
+  const job = await inTransaction(deps, async (tx) => {
+    await takeQuota(tx, limits, deps.now());
+    const [created] = await tx
+      .insert(s.generationJobs)
+      .values({
+        ownerId: user.id,
+        teamId: limits.find((l) => l.scope === "team")?.id,
         provider: provider.name,
         model,
-        seconds: input.duration,
-        aspect: input.aspect,
-        quality,
-      }),
-      createdAt: deps.now(),
-    })
-    .returning();
+        input,
+        promptHash: promptHash({
+          prompt: input.prompt,
+          provider: provider.name,
+          model,
+          seconds: input.duration,
+          aspect: input.aspect,
+          quality,
+        }),
+        createdAt: deps.now(),
+      })
+      .returning();
+    return created!;
+  });
 
   let externalId: string;
   try {
@@ -130,13 +146,13 @@ export async function startJob(deps: AppDeps, user: SessionUser, input: Generate
     }));
   } catch (err) {
     const { code, message } = toVideoProviderError(err);
-    return publicJob(deps, await fail(deps, job!, code, message));
+    return publicJob(deps, await fail(deps, job, code, message));
   }
-  const running = await move(deps.db, job!, "running", {
+  const running = await move(deps.db, job, "running", {
     providerJobId: externalId,
     submittedAt: deps.now(),
   });
-  return publicJob(deps, running ?? (await find(deps, job!.id))!);
+  return publicJob(deps, running ?? (await find(deps, job.id))!);
 }
 
 /** GET /api/jobs/:id: owner only; a running job is brought up to date first. */
@@ -226,15 +242,14 @@ async function saveClip(
   const input = job.input as GenerateInput;
   const storageKey = objectKey(job.ownerId, job.id, "clip", mime);
   await deps.storage.put(storageKey, mime, bytes);
-  const done = await deps.db.transaction(async (tx) => {
-    const db = tx as unknown as Db;
-    const moved = await move(db, job, "done", {
+  const done = await inTransaction(deps, async (tx) => {
+    const moved = await move(tx, job, "done", {
       assetId: job.id,
       progress: 100,
       finishedAt: deps.now(),
     });
     if (moved)
-      await db.insert(s.assets).values({
+      await tx.insert(s.assets).values({
         id: job.id,
         ownerId: job.ownerId,
         projectId: job.projectId,
