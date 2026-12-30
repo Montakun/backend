@@ -4,6 +4,7 @@ import { schema as s } from "../db";
 import { DEFAULT_SETTINGS, saveSettings } from "../modules/settings";
 import { VideoProviderError, type VideoProvider } from "../modules/video";
 import { createTestApi, type TestApi } from "../test/api";
+import { fakeProvider } from "../test/video";
 
 /** Hard budget (MON-87). The fake paid provider costs 0.04 USD a second: 0.20 for 5 s. */
 const submit = vi.fn<VideoProvider["submit"]>();
@@ -16,12 +17,13 @@ let n = 0;
 beforeAll(async () => {
   t = await createTestApi({
     mailer: { enabled: true, send },
-    videoFactories: { fal: () => ({ name: "fal", submit, check }) },
+    videoFactories: {
+      mock: () => fakeProvider({ name: "mock", submit, check }),
+      fal: () => fakeProvider({ name: "fal", paid: true, submit, check }),
+    },
   });
   await t.db.update(s.providerConfig).set({ isDefault: false });
-  await t.db
-    .insert(s.providerConfig)
-    .values({ name: "fal", enabled: true, isDefault: true, priceDraftUsd: "0.04" });
+  await setFal({ enabled: true, isDefault: true, priceDraftUsd: "0.04" });
 }, 60_000);
 beforeEach(async () => {
   submit.mockReset().mockResolvedValue({ externalId: "x" });
@@ -38,6 +40,8 @@ beforeEach(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+const setFal = (set: Partial<typeof s.providerConfig.$inferInsert>) =>
+  t.db.update(s.providerConfig).set(set).where(eq(s.providerConfig.name, "fal"));
 const generate = (extra: object = {}) =>
   t.call("POST", "/generate", {
     as: me,
@@ -83,27 +87,30 @@ describe("the limit", () => {
 
   it("keeps free providers open when the money is gone", async () => {
     await saveSettings(t.db, { budget_usd: 0 });
-    await t.db
-      .update(s.providerConfig)
-      .set({ priceDraftUsd: "0" })
-      .where(eq(s.providerConfig.name, "fal"));
-    const r = await generate();
-    await t.db
-      .update(s.providerConfig)
-      .set({ priceDraftUsd: "0.04" })
-      .where(eq(s.providerConfig.name, "fal"));
+    expect((await generate()).status).toBe(503);
+    await setFal({ isDefault: false });
+    const r = await generate(); // DEFAULT_PROVIDER: mock
+    await setFal({ isDefault: true });
     expect(r.status).toBe(201);
+  });
+
+  it("refuses a paid provider without a price: the budget could not stop it", async () => {
+    await setFal({ priceDraftUsd: "0" });
+    const r = await generate();
+    await setFal({ priceDraftUsd: "0.04" });
+    expect(r.json.error.code).toBe("PROVIDER_UNAVAILABLE");
+    expect(submit).not.toHaveBeenCalled();
   });
 });
 
 describe("the ledger", () => {
   it("books a finished clip once, at the price it was started with", async () => {
     const { id } = (await generate({ duration: 8 })).json;
-    await t.db.update(s.providerConfig).set({ priceDraftUsd: "9" });
+    await setFal({ priceDraftUsd: "9" });
     check.mockResolvedValue(DONE);
     await t.get(`/jobs/${id}`, me);
     await t.get(`/jobs/${id}`, me);
-    await t.db.update(s.providerConfig).set({ priceDraftUsd: "0.04" });
+    await setFal({ priceDraftUsd: "0.04" });
     const rows = await ledger();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({

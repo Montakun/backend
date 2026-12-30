@@ -21,6 +21,12 @@ export type CheckResult =
 
 export interface VideoProvider {
   readonly name: ProviderName;
+  /** The exact model, kept with every job. */
+  readonly model: string;
+  /** Costs money: needs a price in provider_config, and is never offered outside the budget. */
+  readonly paid: boolean;
+  /** Length of the clip that is really made (and billed) for a requested length. */
+  clipSeconds(seconds: number): number;
   submit(input: SubmitInput): Promise<{ externalId: string }>;
   check(externalId: string): Promise<CheckResult>;
   /** Only for providers that can stop a job. */

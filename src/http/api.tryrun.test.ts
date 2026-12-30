@@ -122,19 +122,27 @@ describe("try-run", () => {
 });
 
 describe("try-run support", () => {
-  const deps = (deployed: boolean, image: string, video: string) =>
+  const deps = (deployed: boolean, image: string, video: string, paid = false) =>
     ({
       env: { deployed },
       ai: { image: { provider: image } },
-      videoProviders: { default: async () => ({ name: video }) },
+      videoProviders: { default: async () => ({ name: video, paid }) },
     }) as unknown as AppDeps;
 
   it("never sells a mock result on a deployed server", async () => {
     const support = (...a: Parameters<typeof deps>) => tryRunSupport(deps(...a));
     expect(await support(true, "mock", "mock")).toEqual({ image: false, video: false });
     expect(await support(true, "cloudflare", "mock")).toEqual({ image: true, video: false });
-    expect(await support(true, "cloudflare", "fal")).toEqual({ image: true, video: true });
+    expect(await support(true, "cloudflare", "colabWan")).toEqual({ image: true, video: true });
     expect(await support(false, "mock", "mock")).toEqual({ image: true, video: true });
+  });
+
+  it("never spends the video budget on a 1 Credit try", async () => {
+    for (const deployed of [true, false])
+      expect(await tryRunSupport(deps(deployed, "cloudflare", "fal", true))).toEqual({
+        image: true,
+        video: false,
+      });
   });
 
   it("offers no video when the provider is unavailable, but does not hide other errors", async () => {

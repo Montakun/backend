@@ -20,9 +20,11 @@ interface MockJob {
   url: string;
 }
 
+const clipSeconds = (seconds: number) => (seconds <= 5 ? 5 : 8);
+
 /** Clips in samples/, served by GET /api/samples/:file. */
 const sampleUrl = ({ aspect, seconds }: SubmitInput) =>
-  `/api/samples/mock-${aspect.replace(":", "x")}-${seconds <= 5 ? 5 : 8}s.mp4`;
+  `/api/samples/mock-${aspect.replace(":", "x")}-${clipSeconds(seconds)}s.mp4`;
 
 /**
  * Free provider for development and tests: no network, no cost.
@@ -38,6 +40,9 @@ export function createMockProvider(opts: MockProviderOptions = {}): VideoProvide
 
   return {
     name: "mock",
+    model: "mock",
+    paid: false,
+    clipSeconds,
     async submit(input: SubmitInput) {
       if (input.seconds < 1 || input.seconds > 8)
         throw new RangeError("seconds must be between 1 and 8");

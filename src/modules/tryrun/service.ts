@@ -46,11 +46,14 @@ export async function tryRunSupport(deps: AppDeps) {
 
 const canSell = (deps: AppDeps, provider: string) => provider !== "mock" || !deps.env.deployed;
 
-/** The provider for a new video run, or null when none can be offered now. */
+/**
+ * The provider for a new video run, or null when none can be offered now. Paid models are for the
+ * editor only: a try costs 1 Credit, and nothing here counts against the video budget.
+ */
 async function tryVideo(deps: AppDeps): Promise<VideoProvider | null> {
   try {
     const video = await deps.videoProviders.default();
-    return canSell(deps, video.name) ? video : null;
+    return canSell(deps, video.name) && !video.paid ? video : null;
   } catch (err) {
     if (!(err instanceof VideoProviderError)) throw err;
     console.error("no video provider", err.code, err.message);

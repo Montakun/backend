@@ -166,6 +166,7 @@ Thư viện của Montakun Video dùng `purpose: "library"`: mp4, webm, mov, png
 - **Quota:** 10 clip mỗi người, 30 clip mỗi team một ngày theo giờ Việt Nam (`user_daily_quota`, `team_daily_quota` trong `app_settings`; `teams.daily_quota` đè mức chung của team). Hết lượt thì 429 `QUOTA_EXCEEDED` kèm `scope`, `limit`, `resetAt`. Job lỗi được trả lại lượt. `GET /api/generate` cho biết còn bao nhiêu.
 - **Ngân sách:** `budget_usd` (mặc định 20 USD, tính từ đầu tới giờ) là trần cứng. Trước khi gửi job, backend cộng số đã chi trong `usage_ledger`, số đang giữ cho job chưa xong và ước tính của job mới (giây × `provider_config.price_draft_usd`); vượt trần thì 503 `BUDGET_EXCEEDED`. Provider miễn phí không bị chặn. Lần đầu chạm 80% thì gửi email cho chủ dự án (`FEEDBACK_EMAIL_TO`).
 - **Cache:** cùng prompt (đã chuẩn hoá), model, thời lượng và tỉ lệ thì trả ngay clip cũ (`cached: true`, 201 với job `done`), không tính lượt, không tốn tiền. Gửi `fresh: true` để luôn tạo clip mới. Bản trong thư viện của người sau **dùng chung file** với clip gốc, nên trước khi xoá file trong kho phải chắc không còn `assets` nào khác cùng `storage_key`.
+- **Provider trả phí** chạy qua fal.ai, dùng chung `FAL_KEY`: `fal` = Wan 2.2 (480p, 0,04 USD/giây), `veo` = Veo 3.1 Lite (720p không tiếng, 0,03 USD/giây; model chỉ nhận 4, 6, 8 giây nên 5 giây thành 6). Google đã gỡ Veo 3.1 Lite khỏi Gemini API từ 22/10/2026. Migration thêm sẵn hai dòng vào `provider_config` ở trạng thái tắt; muốn dùng thì bật `enabled` và `is_default` (và bỏ `is_default` của `mock`). Provider trả phí mà chưa có giá thì bị từ chối. "Chạy thử" của Prompts không dùng provider trả phí.
 - Mock: chạy 8–15 giây, prompt có `#fail` thì lỗi, clip mẫu nằm trong `samples/`.
 
 ## Chống lạm dụng và kiểm duyệt
@@ -197,7 +198,7 @@ src/
     settings/         app_settings (mốc, thời gian giữ, trần tháng…)
     uploads/          /uploads (R2 hoặc đĩa local)
     assets/           thư viện của Montakun Video: ghi nhận file đã upload
-    video/            provider adapter (mock), job gen clip, quota, cache, ngân sách
+    video/            provider adapter (mock, fal, veo), job gen clip, quota, cache, ngân sách
   db/                 schema Drizzle, kết nối PGlite/Postgres, migrate, seed
   storage/            R2, lưu local, giới hạn file
   shared/             core (luật Credit, số phiếu, giờ VN…) và timeline: bản gốc, frontend chép lại

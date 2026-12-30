@@ -3,10 +3,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { schema as s, type Database } from "../../../db";
 import { backendEnv } from "../../../env";
 import { createTestDb } from "../../../test/db";
+import { fakeProvider } from "../../../test/video";
 import {
   createMockProvider,
   createVideoProviders,
   estimateUsd,
+  providerFactories,
   promptHash,
   toVideoProviderError,
   VideoProviderError,
@@ -92,12 +94,16 @@ describe("standard error codes", () => {
 
   it("covers every call of a provider and keeps cancel optional", async () => {
     const fail = () => Promise.reject(http(503));
-    const p = withStandardErrors({ name: "fal", submit: fail, check: fail, cancel: fail });
+    const p = withStandardErrors(
+      fakeProvider({ name: "fal", submit: fail, check: fail, cancel: fail }),
+    );
     const code = { code: "PROVIDER_UNAVAILABLE", message: "HTTP 503" };
     await expect(p.submit({ prompt: "x", seconds: 5, aspect: "9:16" })).rejects.toMatchObject(code);
     await expect(p.check("1")).rejects.toMatchObject(code);
     await expect(p.cancel!("1")).rejects.toMatchObject(code);
-    expect(withStandardErrors({ name: "fal", submit: fail, check: fail }).cancel).toBeUndefined();
+    expect(
+      withStandardErrors(fakeProvider({ name: "fal", submit: fail, check: fail })).cancel,
+    ).toBeUndefined();
   });
 });
 
@@ -112,8 +118,10 @@ describe("provider registry", () => {
   });
 
   const fake = (name: ProviderName) => (): VideoProvider => ({ ...createMockProvider(), name });
-  const registry = (defaultProvider: ProviderName = "mock", factories?: ProviderFactories) =>
-    createVideoProviders({ db: database.db, defaultProvider, factories });
+  const registry = (
+    defaultProvider: ProviderName = "mock",
+    factories: ProviderFactories = providerFactories({}),
+  ) => createVideoProviders({ db: database.db, defaultProvider, factories });
   const both = { mock: fake("mock"), fal: fake("fal") };
   const row = (name: string, enabled: boolean, isDefault: boolean) =>
     database.db.insert(s.providerConfig).values({ name, enabled, isDefault });
@@ -151,9 +159,13 @@ describe("provider registry", () => {
     expect((await r.get("mock").check(externalId)).status).toBe("running");
   });
 
-  it("refuses unknown and not yet implemented providers", () => {
-    for (const name of ["sora", "fal", "toString"])
+  it("refuses unknown and not yet implemented providers, and paid ones without a key", () => {
+    for (const name of ["sora", "grok", "toString"])
       expect(() => registry().get(name)).toThrow(VideoProviderError);
+    expect(() => registry().get("fal")).toThrow("FAL_KEY is not set");
+    const withKey = registry("mock", providerFactories({ FAL_KEY: "k" }));
+    expect(withKey.get("fal").model).toBe("fal-ai/wan/v2.2-a14b/text-to-video");
+    expect(withKey.get("veo").model).toBe("fal-ai/veo3.1/lite");
   });
 });
 

@@ -1,13 +1,24 @@
 import { asc } from "drizzle-orm";
 import { schema as s, type Db } from "../../../db";
 import { VideoProviderError, withStandardErrors } from "./errors";
+import { createFalProvider, veo31Lite, wan22 } from "./fal";
 import { createMockProvider } from "./mock";
 import { PROVIDER_NAMES, type ProviderName, type VideoProvider } from "./types";
 
 export type ProviderFactories = Partial<Record<ProviderName, () => VideoProvider>>;
 
 /** A new provider is one file plus one line here; job logic does not change. */
-const FACTORIES: ProviderFactories = { mock: () => createMockProvider() };
+export function providerFactories(env: { FAL_KEY?: string }): ProviderFactories {
+  const falKey = () => {
+    if (!env.FAL_KEY) throw new VideoProviderError("PROVIDER_UNAVAILABLE", "FAL_KEY is not set");
+    return env.FAL_KEY;
+  };
+  return {
+    mock: () => createMockProvider(),
+    fal: () => createFalProvider(wan22, falKey()),
+    veo: () => createFalProvider(veo31Lite, falKey()),
+  };
+}
 
 export interface VideoProviderRegistry {
   /**
@@ -25,9 +36,8 @@ export interface VideoProviderRegistry {
 export function createVideoProviders(opts: {
   db: Db;
   defaultProvider: ProviderName;
-  factories?: ProviderFactories;
+  factories: ProviderFactories;
 }): VideoProviderRegistry {
-  const factories = opts.factories ?? FACTORIES;
   // One instance per name: the mock keeps its jobs in memory.
   const instances = new Map<string, VideoProvider>();
 
@@ -35,7 +45,7 @@ export function createVideoProviders(opts: {
     const existing = instances.get(name);
     if (existing) return existing;
     const known = PROVIDER_NAMES.find((n) => n === name);
-    const create = known && factories[known];
+    const create = known && opts.factories[known];
     if (!create)
       throw new VideoProviderError(
         "PROVIDER_UNAVAILABLE",

@@ -5,6 +5,7 @@ import { DEFAULT_SETTINGS, saveSettings } from "../modules/settings";
 import { VideoProviderError, type VideoProvider } from "../modules/video";
 import { vnDayStart } from "../shared/core";
 import { createTestApi, type TestApi } from "../test/api";
+import { fakeProvider } from "../test/video";
 
 /** Daily clip quota (MON-85): 10 per person, 30 per team, counted by Vietnam day. */
 const submit = vi.fn<VideoProvider["submit"]>();
@@ -14,7 +15,7 @@ let t: TestApi;
 
 beforeAll(async () => {
   t = await createTestApi({
-    videoFactories: { mock: () => ({ name: "mock", submit, check }) },
+    videoFactories: { mock: () => fakeProvider({ name: "mock", submit, check }) },
   });
 }, 60_000);
 beforeEach(async () => {

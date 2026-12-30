@@ -56,7 +56,7 @@ async function standard<T>(run: () => Promise<T>): Promise<T> {
 /** The same provider, but everything it throws is a VideoProviderError. */
 export function withStandardErrors(p: VideoProvider): VideoProvider {
   return {
-    name: p.name,
+    ...p,
     submit: (input) => standard(() => p.submit(input)),
     check: (externalId) => standard(() => p.check(externalId)),
     ...(p.cancel ? { cancel: (externalId) => standard(() => p.cancel!(externalId)) } : {}),

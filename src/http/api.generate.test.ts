@@ -11,6 +11,7 @@ import {
 import { saveSettings } from "../modules/settings";
 import { createStorage } from "../storage";
 import { createTestApi, type TestApi } from "../test/api";
+import { fakeProvider } from "../test/video";
 
 /** Generating a clip (MON-18): POST /api/generate, then polling GET /api/jobs/:id. */
 const body = { prompt: "Mèo phi hành gia lướt ván", duration: 5, aspect: "9:16" };
@@ -142,7 +143,7 @@ describe("with a provider that misbehaves", () => {
     put = vi.spyOn(storage, "put");
     t = await createTestApi({
       storage,
-      videoFactories: { mock: () => ({ name: "mock", submit, check }) },
+      videoFactories: { mock: () => fakeProvider({ name: "mock", submit, check }) },
     });
     await saveSettings(t.db, { user_daily_quota: 1_000 });
   }, 60_000);

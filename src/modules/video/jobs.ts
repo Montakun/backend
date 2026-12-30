@@ -89,14 +89,17 @@ async function fail(
       finishedAt: deps.now(),
     });
     if (moved && job.countsQuota) await returnQuota(tx, job);
-    return { moved, crossed: moved && charged ? await bookCost(tx, job) : null };
+    return { moved, crossed: moved && charged ? await bookCost(deps, tx, job) : null };
   });
   await warnOwner(deps, crossed);
   return failed ?? (await find(deps, job.id))!;
 }
 
-const bookCost = (tx: Db, job: Job) =>
-  recordCost(tx, job, (job.input as GenerateInput).duration, QUALITY);
+const clipSeconds = (deps: AppDeps, job: Job) =>
+  deps.videoProviders.get(job.provider).clipSeconds((job.input as GenerateInput).duration);
+
+const bookCost = (deps: AppDeps, tx: Db, job: Job) =>
+  recordCost(tx, job, clipSeconds(deps, job), QUALITY);
 
 async function publicJob(deps: AppDeps, job: Job) {
   const input = job.input as GenerateInput;
@@ -158,6 +161,9 @@ async function reuseClip(
   });
 }
 
+const unavailable = () =>
+  new ApiError(503, "PROVIDER_UNAVAILABLE", "Generating video is not available right now");
+
 /** POST /api/generate: counts and stores the job as queued, then hands it to the provider. */
 export async function startJob(
   deps: AppDeps,
@@ -167,14 +173,20 @@ export async function startJob(
   const provider = await deps.videoProviders.default().catch((err: unknown) => {
     if (!(err instanceof VideoProviderError)) throw err;
     console.error("no video provider", err.code, err.message);
-    throw new ApiError(503, "PROVIDER_UNAVAILABLE", "Generating video is not available right now");
+    throw unavailable();
   });
   const [config] = await deps.db
-    .select({ modelId: s.providerConfig.modelId, price: s.providerConfig.priceDraftUsd })
+    .select({ price: s.providerConfig.priceDraftUsd })
     .from(s.providerConfig)
     .where(eq(s.providerConfig.name, provider.name));
-  const model = config?.modelId ?? provider.name;
-  const estimate = estimateUsd(input.duration, Number(config?.price ?? 0));
+  const { model } = provider;
+  const price = Number(config?.price ?? 0);
+  // Without a price the budget could not stop it.
+  if (provider.paid && price <= 0) {
+    console.error("no price in provider_config for", provider.name);
+    throw unavailable();
+  }
+  const estimate = estimateUsd(provider.clipSeconds(input.duration), price);
   const limits = await quotaLimits(deps.db, user.id);
   const values = {
     ownerId: user.id,
@@ -333,13 +345,13 @@ async function saveClip(
         storageKey,
         mime,
         sizeBytes: bytes.length,
-        durationSec: input.duration,
+        durationSec: clipSeconds(deps, job),
         jobId: job.id,
         createdAt: deps.now(),
       });
       await rememberClip(tx, job.promptHash, job.id);
     }
-    return { moved, crossed: moved && (await bookCost(tx, job)) };
+    return { moved, crossed: moved && (await bookCost(deps, tx, job)) };
   });
   await warnOwner(deps, crossed);
   return done ?? (await find(deps, job.id))!;

@@ -36,6 +36,7 @@ import {
 } from "../modules/tryrun";
 import {
   createVideoProviders,
+  providerFactories,
   generateRoutes,
   jobRoutes,
   sampleRoutes,
@@ -234,7 +235,7 @@ export function createApi(options: ApiOptions = {}) {
         videoProviders: createVideoProviders({
           db: database.db,
           defaultProvider: env.DEFAULT_PROVIDER,
-          factories: options.videoFactories,
+          factories: options.videoFactories ?? providerFactories(env),
         }),
         mailer: options.mailer ?? adminMailer(env),
       };
