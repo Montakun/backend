@@ -5,8 +5,8 @@ import type { AppDeps } from "../../http/types";
 import { objectKey, readAtMost } from "../../storage";
 import type { JobResult } from "../credit";
 
-/** Widths of the smaller copies: a card in the feed, and a phone screen or half a desktop. */
-export const PICTURE_WIDTHS = [480, 960] as const;
+/** Widths of the smaller copies: a card in the feed, a phone screen, and a large screen. */
+export const PICTURE_WIDTHS = [480, 960, 1600] as const;
 /** Uploads are at most 20 MB (storage/limits.ts). */
 const MAX_BYTES = 25 * 1024 * 1024;
 /** The scheduler waits 110 s for the answer; one picture takes a second or two. */
