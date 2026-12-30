@@ -5,10 +5,12 @@ import { schema as s, type Db } from "../../db";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { objectKey } from "../../storage";
 import { publicAsset } from "../assets";
+import { checkBudget, recordCost, warnOwner } from "./budget";
 import { cachedClip, countCacheHit, rememberClip } from "./cache";
 import { downloadClip } from "./clip";
 import { quotaLimits, returnQuota, takeQuota } from "./quota";
 import {
+  estimateUsd,
   promptHash,
   toVideoProviderError,
   VideoProviderError,
@@ -17,6 +19,9 @@ import {
 
 type Job = typeof s.generationJobs.$inferSelect;
 type JobStatus = Job["status"];
+
+/** Every clip is a draft for now; "final" comes with regenerate (MON-100). */
+const QUALITY = "draft";
 
 /** A provider is asked about a job at most this often, however many tabs are polling. */
 const CHECK_EVERY_MS = 3_000;
@@ -64,10 +69,19 @@ async function find(deps: AppDeps, id: string): Promise<Job | undefined> {
 const inTransaction = <T>(deps: AppDeps, run: (tx: Db) => Promise<T>) =>
   deps.db.transaction((tx) => run(tx as unknown as Db));
 
-/** Ends a job without a clip. The person gets the clip back in today's quota. */
-async function fail(deps: AppDeps, job: Job, code: ProviderErrorCode, message: string) {
+/**
+ * Ends a job without a clip. The person gets the clip back in today's quota. `charged`: the
+ * provider did make a clip, so we pay for it although nobody can use it.
+ */
+async function fail(
+  deps: AppDeps,
+  job: Job,
+  code: ProviderErrorCode,
+  message: string,
+  charged = false,
+) {
   console.error("generation failed", job.id, code, message);
-  const failed = await inTransaction(deps, async (tx) => {
+  const { moved: failed, crossed } = await inTransaction(deps, async (tx) => {
     const moved = await move(tx, job, "failed", {
       errorCode: code,
       errorMessage: message,
@@ -75,10 +89,14 @@ async function fail(deps: AppDeps, job: Job, code: ProviderErrorCode, message: s
       finishedAt: deps.now(),
     });
     if (moved && job.countsQuota) await returnQuota(tx, job);
-    return moved;
+    return { moved, crossed: moved && charged ? await bookCost(tx, job) : null };
   });
+  await warnOwner(deps, crossed);
   return failed ?? (await find(deps, job.id))!;
 }
+
+const bookCost = (tx: Db, job: Job) =>
+  recordCost(tx, job, (job.input as GenerateInput).duration, QUALITY);
 
 async function publicJob(deps: AppDeps, job: Job) {
   const input = job.input as GenerateInput;
@@ -152,11 +170,11 @@ export async function startJob(
     throw new ApiError(503, "PROVIDER_UNAVAILABLE", "Generating video is not available right now");
   });
   const [config] = await deps.db
-    .select({ modelId: s.providerConfig.modelId })
+    .select({ modelId: s.providerConfig.modelId, price: s.providerConfig.priceDraftUsd })
     .from(s.providerConfig)
     .where(eq(s.providerConfig.name, provider.name));
   const model = config?.modelId ?? provider.name;
-  const quality = "draft";
+  const estimate = estimateUsd(input.duration, Number(config?.price ?? 0));
   const limits = await quotaLimits(deps.db, user.id);
   const values = {
     ownerId: user.id,
@@ -170,7 +188,7 @@ export async function startJob(
       model,
       seconds: input.duration,
       aspect: input.aspect,
-      quality,
+      quality: QUALITY,
     }),
     createdAt: deps.now(),
   };
@@ -179,7 +197,11 @@ export async function startJob(
 
   const job = await inTransaction(deps, async (tx) => {
     await takeQuota(tx, limits, deps.now());
-    const [created] = await tx.insert(s.generationJobs).values(values).returning();
+    await checkBudget(tx, estimate);
+    const [created] = await tx
+      .insert(s.generationJobs)
+      .values({ ...values, estimateUsd: String(estimate) })
+      .returning();
     return created!;
   });
 
@@ -189,7 +211,7 @@ export async function startJob(
       prompt: input.prompt,
       seconds: input.duration,
       aspect: input.aspect,
-      quality,
+      quality: QUALITY,
     }));
   } catch (err) {
     const { code, message } = toVideoProviderError(err);
@@ -243,14 +265,18 @@ async function claimCheck(deps: AppDeps, job: Job): Promise<Job | undefined> {
 
 type Progress =
   | { status: "running"; progress?: number }
-  | { status: "failed"; code: ProviderErrorCode; message: string }
+  | { status: "failed"; code: ProviderErrorCode; message: string; charged: boolean }
   | { status: "done"; clip: Awaited<ReturnType<typeof downloadClip>> };
 
 async function askProvider(deps: AppDeps, job: Job): Promise<Progress> {
+  let charged = false;
   try {
     const r = await deps.videoProviders.get(job.provider).check(job.providerJobId!);
-    if (r.status === "failed") return { status: "failed", code: r.error, message: r.error };
-    return r.status === "done" ? { status: "done", clip: await downloadClip(r.url) } : r;
+    if (r.status === "failed")
+      return { status: "failed", code: r.error, message: r.error, charged };
+    if (r.status === "running") return r;
+    charged = true;
+    return { status: "done", clip: await downloadClip(r.url) };
   } catch (err) {
     const { code, message } = toVideoProviderError(err);
     // The job itself may be fine: ask again at the next poll instead of losing a paid clip.
@@ -258,13 +284,13 @@ async function askProvider(deps: AppDeps, job: Job): Promise<Progress> {
       console.warn("provider did not answer", job.id, code, message);
       return { status: "running" };
     }
-    return { status: "failed", code, message };
+    return { status: "failed", code, message, charged };
   }
 }
 
 async function advance(deps: AppDeps, job: Job): Promise<Job> {
   const r = await askProvider(deps, job);
-  if (r.status === "failed") return fail(deps, job, r.code, r.message);
+  if (r.status === "failed") return fail(deps, job, r.code, r.message, r.charged);
   if (r.status === "running") {
     if (r.progress === undefined) return job;
     const [updated] = await deps.db
@@ -289,7 +315,7 @@ async function saveClip(
   const input = job.input as GenerateInput;
   const storageKey = objectKey(job.ownerId, job.id, "clip", mime);
   await deps.storage.put(storageKey, mime, bytes);
-  const done = await inTransaction(deps, async (tx) => {
+  const { moved: done, crossed } = await inTransaction(deps, async (tx) => {
     const moved = await move(tx, job, "done", {
       assetId: job.id,
       progress: 100,
@@ -313,7 +339,8 @@ async function saveClip(
       });
       await rememberClip(tx, job.promptHash, job.id);
     }
-    return moved;
+    return { moved, crossed: moved && (await bookCost(tx, job)) };
   });
+  await warnOwner(deps, crossed);
   return done ?? (await find(deps, job.id))!;
 }

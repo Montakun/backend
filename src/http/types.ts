@@ -27,6 +27,7 @@ export type ErrorCode =
   | "UPSTREAM_FAILED"
   | "PROVIDER_UNAVAILABLE"
   | "QUOTA_EXCEEDED"
+  | "BUDGET_EXCEEDED"
   | "OVERLOADED"
   | "INTERNAL";
 
