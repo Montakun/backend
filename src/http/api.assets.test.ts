@@ -99,10 +99,15 @@ describe("finalize upload", () => {
 });
 
 describe("library upload limits", () => {
-  it("allows 200 MB of footage or music, and nothing the editor cannot use", async () => {
+  it("allows 200 MB of footage, 30 MB of music and 10 MB pictures, and nothing else", async () => {
     const mb = 1024 * 1024;
     expect((await sign("x.mov", "video/quicktime", 200 * mb)).status).toBe(200);
-    expect((await sign("x.mp3", "audio/mpeg", 200 * mb)).status).toBe(200);
+    expect((await sign("x.mp3", "audio/mpeg", 30 * mb)).status).toBe(200);
+    expect((await sign("x.m4a", "audio/x-m4a", 30 * mb)).status).toBe(200);
+    expect((await sign("x.m4a", "audio/mp4", 30 * mb + 1)).status).toBe(413);
+    expect((await sign("x.webp", "image/webp", 10 * mb)).status).toBe(200);
+    expect((await sign("x.jpg", "image/jpeg", 10 * mb + 1)).status).toBe(413);
+    expect((await sign("x.gif", "image/gif", 10)).status).toBe(400);
     expect((await sign("x.mp4", "video/mp4", 200 * mb + 1)).status).toBe(413);
     expect((await sign("x.zip", "application/zip", 10)).status).toBe(400);
     // Prompt results keep their own limits.
