@@ -37,7 +37,13 @@ describe("with the mock provider", () => {
   it("runs a job to a clip in the owner's library", async () => {
     const r = await t.call("POST", "/generate", { as: me, body });
     expect(r.status).toBe(201);
-    expect(r.json).toMatchObject({ ...body, status: "running", error: null, asset: null });
+    expect(r.json).toMatchObject({
+      ...body,
+      status: "running",
+      cached: false,
+      error: null,
+      asset: null,
+    });
     const { id } = r.json;
 
     t.advance(5_000);
@@ -147,7 +153,15 @@ describe("with a provider that misbehaves", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  const start = async () => (await t.call("POST", "/generate", { as: me, body })).json.id as string;
+  let n = 0;
+  /** A new prompt each time, so no job is answered from the prompt cache. */
+  const start = async () =>
+    (
+      await t.call("POST", "/generate", {
+        as: me,
+        body: { ...body, prompt: `${body.prompt} ${++n}` },
+      })
+    ).json.id as string;
   const poll = async (id: string) => {
     t.advance(3_000);
     return (await t.get(`/jobs/${id}`, me)).json;
@@ -156,7 +170,7 @@ describe("with a provider that misbehaves", () => {
   it("sends the request to the provider and keeps its job id", async () => {
     const id = await start();
     expect(submit).toHaveBeenCalledWith({
-      prompt: body.prompt,
+      prompt: `${body.prompt} ${n}`,
       seconds: 5,
       aspect: "9:16",
       quality: "draft",

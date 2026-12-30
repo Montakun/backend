@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { and, eq, isNull, lte, or } from "drizzle-orm";
 import { z } from "zod";
 import { schema as s, type Db } from "../../db";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { objectKey } from "../../storage";
 import { publicAsset } from "../assets";
+import { cachedClip, countCacheHit, rememberClip } from "./cache";
 import { downloadClip } from "./clip";
 import { quotaLimits, returnQuota, takeQuota } from "./quota";
 import {
@@ -23,8 +25,10 @@ export const generateSchema = z.object({
   prompt: z.string().trim().min(3).max(500),
   duration: z.union([z.literal(5), z.literal(8)]),
   aspect: z.enum(["16:9", "9:16"]),
+  /** "Generate again": make a new clip even when the same request already has one. */
+  fresh: z.boolean().default(false),
 });
-export type GenerateInput = z.infer<typeof generateSchema>;
+export type GenerateInput = Omit<z.infer<typeof generateSchema>, "fresh">;
 
 /** queued → failed: the provider refused the job, so it never ran. */
 const NEXT: Record<JobStatus, readonly JobStatus[]> = {
@@ -91,6 +95,8 @@ async function publicJob(deps: AppDeps, job: Job) {
     prompt: input.prompt,
     duration: input.duration,
     aspect: input.aspect,
+    /** Reused from an earlier identical request: free, and not counted in the quota. */
+    cached: job.status === "done" && !job.providerJobId,
     error: job.errorCode ? { code: job.errorCode } : null,
     asset: asset ? publicAsset(deps, asset) : null,
     createdAt: job.createdAt.toISOString(),
@@ -98,8 +104,48 @@ async function publicJob(deps: AppDeps, job: Job) {
   };
 }
 
+/** A finished job that points the viewer's own copy of the library entry at an existing clip. */
+async function reuseClip(
+  deps: AppDeps,
+  values: typeof s.generationJobs.$inferInsert,
+  clip: typeof s.assets.$inferSelect,
+): Promise<Job> {
+  const now = deps.now();
+  const id = randomUUID();
+  return inTransaction(deps, async (tx) => {
+    const [job] = await tx
+      .insert(s.generationJobs)
+      .values({
+        ...values,
+        id,
+        assetId: id,
+        status: "done",
+        progress: 100,
+        countsQuota: false,
+        finishedAt: now,
+      })
+      .returning();
+    await tx.insert(s.assets).values({
+      ...clip,
+      id,
+      jobId: id,
+      ownerId: values.ownerId,
+      projectId: null,
+      name: (values.input as GenerateInput).prompt.slice(0, 80),
+      createdAt: now,
+      updatedAt: now,
+    });
+    await countCacheHit(tx, values.promptHash, now);
+    return job!;
+  });
+}
+
 /** POST /api/generate: counts and stores the job as queued, then hands it to the provider. */
-export async function startJob(deps: AppDeps, user: SessionUser, input: GenerateInput) {
+export async function startJob(
+  deps: AppDeps,
+  user: SessionUser,
+  { fresh, ...input }: z.infer<typeof generateSchema>,
+) {
   const provider = await deps.videoProviders.default().catch((err: unknown) => {
     if (!(err instanceof VideoProviderError)) throw err;
     console.error("no video provider", err.code, err.message);
@@ -112,27 +158,28 @@ export async function startJob(deps: AppDeps, user: SessionUser, input: Generate
   const model = config?.modelId ?? provider.name;
   const quality = "draft";
   const limits = await quotaLimits(deps.db, user.id);
+  const values = {
+    ownerId: user.id,
+    teamId: limits.find((l) => l.scope === "team")?.id,
+    provider: provider.name,
+    model,
+    input,
+    promptHash: promptHash({
+      prompt: input.prompt,
+      provider: provider.name,
+      model,
+      seconds: input.duration,
+      aspect: input.aspect,
+      quality,
+    }),
+    createdAt: deps.now(),
+  };
+  const clip = fresh ? null : await cachedClip(deps.db, values.promptHash);
+  if (clip) return publicJob(deps, await reuseClip(deps, values, clip));
+
   const job = await inTransaction(deps, async (tx) => {
     await takeQuota(tx, limits, deps.now());
-    const [created] = await tx
-      .insert(s.generationJobs)
-      .values({
-        ownerId: user.id,
-        teamId: limits.find((l) => l.scope === "team")?.id,
-        provider: provider.name,
-        model,
-        input,
-        promptHash: promptHash({
-          prompt: input.prompt,
-          provider: provider.name,
-          model,
-          seconds: input.duration,
-          aspect: input.aspect,
-          quality,
-        }),
-        createdAt: deps.now(),
-      })
-      .returning();
+    const [created] = await tx.insert(s.generationJobs).values(values).returning();
     return created!;
   });
 
@@ -248,7 +295,7 @@ async function saveClip(
       progress: 100,
       finishedAt: deps.now(),
     });
-    if (moved)
+    if (moved) {
       await tx.insert(s.assets).values({
         id: job.id,
         ownerId: job.ownerId,
@@ -264,6 +311,8 @@ async function saveClip(
         jobId: job.id,
         createdAt: deps.now(),
       });
+      await rememberClip(tx, job.promptHash, job.id);
+    }
     return moved;
   });
   return done ?? (await find(deps, job.id))!;

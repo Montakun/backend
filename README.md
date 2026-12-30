@@ -164,6 +164,7 @@ Thư viện của Montakun Video dùng `purpose: "library"`: mp4, webm, mov, png
 - `GET /api/jobs/:id` (chỉ chủ job) vừa trả trạng thái vừa hỏi provider, tối đa 3 giây một lần cho mỗi job dù bao nhiêu tab đang poll. Khi xong, backend chép clip vào kho file (`u/<người dùng>/<asset>.mp4`) và thêm vào `assets`.
 - Trạng thái: `queued → running → done | failed | canceled`. Lỗi trả về trong `error.code`: `PROMPT_BLOCKED`, `PROVIDER_UNAVAILABLE`, `PROVIDER_ERROR` hoặc `TIMEOUT`. Provider tạm không trả lời thì job vẫn `running` và lần poll sau hỏi lại.
 - **Quota:** 10 clip mỗi người, 30 clip mỗi team một ngày theo giờ Việt Nam (`user_daily_quota`, `team_daily_quota` trong `app_settings`; `teams.daily_quota` đè mức chung của team). Hết lượt thì 429 `QUOTA_EXCEEDED` kèm `scope`, `limit`, `resetAt`. Job lỗi được trả lại lượt. `GET /api/generate` cho biết còn bao nhiêu.
+- **Cache:** cùng prompt (đã chuẩn hoá), model, thời lượng và tỉ lệ thì trả ngay clip cũ (`cached: true`, 201 với job `done`), không tính lượt, không tốn tiền. Gửi `fresh: true` để luôn tạo clip mới. Bản trong thư viện của người sau **dùng chung file** với clip gốc, nên trước khi xoá file trong kho phải chắc không còn `assets` nào khác cùng `storage_key`.
 - Mock: chạy 8–15 giây, prompt có `#fail` thì lỗi, clip mẫu nằm trong `samples/`.
 
 ## Chống lạm dụng và kiểm duyệt
