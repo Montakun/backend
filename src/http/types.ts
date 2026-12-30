@@ -9,7 +9,7 @@ import type { RateLimiter } from "./rate-limit";
 import type { TurnstileVerifier } from "./turnstile";
 import type { ContentModerator } from "../modules/moderation";
 import type { SystemAi } from "../modules/tryrun";
-import type { VideoProvider } from "../modules/video";
+import type { VideoProviderRegistry } from "../modules/video";
 
 export type ErrorCode =
   | "BAD_REQUEST"
@@ -43,8 +43,8 @@ export interface AppDeps {
   imageCheck: (bytes: Uint8Array) => Promise<string[]>;
   /** System models for "Try it" images and prompt verification. */
   ai: SystemAi;
-  /** Video model for "Try it" on video prompts (VIDEO_PROVIDER). */
-  video: VideoProvider;
+  /** Video models: the default for new jobs, or the one a job was submitted to. */
+  videoProviders: VideoProviderRegistry;
   /** E-mail to the site owner (feedback). */
   mailer: AdminMailer;
 }
