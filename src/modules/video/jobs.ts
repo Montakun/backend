@@ -99,7 +99,7 @@ const clipSeconds = (deps: AppDeps, job: Job) =>
   deps.videoProviders.get(job.provider).clipSeconds((job.input as GenerateInput).duration);
 
 const bookCost = (deps: AppDeps, tx: Db, job: Job) =>
-  recordCost(tx, job, clipSeconds(deps, job), QUALITY);
+  recordCost(tx, job, clipSeconds(deps, job), QUALITY, deps.now());
 
 async function publicJob(deps: AppDeps, job: Job) {
   const input = job.input as GenerateInput;
@@ -209,7 +209,7 @@ export async function startJob(
 
   const job = await inTransaction(deps, async (tx) => {
     await takeQuota(tx, limits, deps.now());
-    await checkBudget(tx, estimate);
+    await checkBudget(tx, estimate, deps.now());
     const [created] = await tx
       .insert(s.generationJobs)
       .values({ ...values, estimateUsd: String(estimate) })
