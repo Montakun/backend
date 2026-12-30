@@ -1,4 +1,17 @@
-import { and, asc, desc, eq, gte, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { z } from "zod";
 import { rowsOf, schema as s, type Db } from "../../db";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
@@ -255,6 +268,47 @@ export function canSee(p: PromptRow, viewer: SessionUser | null) {
   return !!viewer && (viewer.id === p.authorId || viewer.role === "admin");
 }
 
+const RELATED = 6;
+
+/**
+ * Prompts like this one (MON-128): those that share its skills, tags or model, the most in common
+ * first. A skill says more than a tag, and a tag more than the model. When too few share anything,
+ * popular prompts of the same kind fill the grid.
+ */
+function relatedIds(db: Db, p: Pick<PromptRow, "id" | "kind" | "model">) {
+  const mineTags = db
+    .select({ id: s.promptTags.tagId })
+    .from(s.promptTags)
+    .where(eq(s.promptTags.promptId, p.id));
+  const mineSkills = db
+    .select({ id: s.promptSkills.skillId })
+    .from(s.promptSkills)
+    .where(eq(s.promptSkills.promptId, p.id));
+  const byTag = db
+    .select({ id: s.promptTags.promptId, n: count().as("tags") })
+    .from(s.promptTags)
+    .where(inArray(s.promptTags.tagId, mineTags))
+    .groupBy(s.promptTags.promptId)
+    .as("by_tag");
+  const bySkill = db
+    .select({ id: s.promptSkills.promptId, n: count().as("skills") })
+    .from(s.promptSkills)
+    .where(inArray(s.promptSkills.skillId, mineSkills))
+    .groupBy(s.promptSkills.promptId)
+    .as("by_skill");
+  const sameModel = eq(s.prompts.model, p.model);
+  const inCommon = sql<number>`coalesce(${bySkill.n}, 0) * 3 + coalesce(${byTag.n}, 0) * 2 + (${sameModel})::int`;
+  const sameKind = eq(s.prompts.kind, p.kind);
+  return db
+    .select({ id: s.prompts.id })
+    .from(s.prompts)
+    .leftJoin(byTag, eq(byTag.id, s.prompts.id))
+    .leftJoin(bySkill, eq(bySkill.id, s.prompts.id))
+    .where(and(isPublic(), ne(s.prompts.id, p.id), or(sameKind, sql`${inCommon} > 0`)))
+    .orderBy(desc(inCommon), desc(sameKind), desc(s.prompts.likeCount), desc(s.prompts.id))
+    .limit(RELATED);
+}
+
 export async function detail(
   deps: AppDeps,
   viewer: SessionUser | null,
@@ -293,12 +347,7 @@ export async function detail(
       .where(and(eq(s.prompts.remixOf, p.id), isPublic()))
       .orderBy(asc(s.prompts.publishedAt))
       .limit(10),
-    db
-      .select({ id: s.prompts.id })
-      .from(s.prompts)
-      .where(and(isPublic(), eq(s.prompts.kind, p.kind), ne(s.prompts.id, p.id)))
-      .orderBy(desc(s.prompts.likeCount), desc(s.prompts.id))
-      .limit(6),
+    relatedIds(db, p),
     trialSummary(db, p.id, viewerId),
   ]);
   // Ancestors, nearest first, at most 10 steps.
