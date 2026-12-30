@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { schema as s, type Db } from "../../db";
@@ -23,7 +23,10 @@ const keyFromPath = (c: Ctx) => {
   }
 };
 
-/** Type of a finished file: uploaded through a signed URL, or saved by the server as an asset. */
+/**
+ * Type of a finished file: uploaded through a signed URL, or saved by the server as an asset or as
+ * a smaller copy of a picture.
+ */
 async function storedMime(db: Db, key: string): Promise<string | null> {
   const [upload] = await db
     .select({ mime: s.uploads.mime })
@@ -34,7 +37,15 @@ async function storedMime(db: Db, key: string): Promise<string | null> {
     .select({ mime: s.assets.mime })
     .from(s.assets)
     .where(and(eq(s.assets.storageKey, key), eq(s.assets.status, "ready")));
-  return asset?.mime ?? null;
+  if (asset) return asset.mime;
+  const [copy] = await db
+    .select({ id: s.promptMedia.id })
+    .from(s.promptMedia)
+    .where(
+      sql`exists (select 1 from jsonb_each_text(${s.promptMedia.variants}) v where v.value = ${key})`,
+    )
+    .limit(1);
+  return copy ? "image/webp" : null;
 }
 
 function localStorage(c: Ctx) {
