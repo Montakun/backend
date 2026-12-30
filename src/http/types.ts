@@ -58,6 +58,7 @@ export interface SessionUser {
   role: "user" | "admin";
   status: "active" | "disabled" | "banned" | "deleted";
   locale: string;
+  videoNews: boolean;
 }
 
 export type AppEnv = { Variables: { deps: AppDeps; user: SessionUser | null } };
