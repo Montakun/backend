@@ -154,6 +154,37 @@ describe("purpose lines for the posts already online", () => {
   });
 });
 
+describe("purpose lines for the posts of 24 and 25 December", () => {
+  it("fills an empty line and keeps one that is already there", async () => {
+    const lines = readFileSync(
+      join(supabaseDir(), "migrations", "20261225084000_card_purpose_lines_2.sql"),
+      "utf8",
+    );
+    const empty = "7cd56d36-8d48-48ce-9860-10c8fe28204e"; // the Excel skill
+    const kept = "23bc4b63-cb35-4be9-b18b-1161c9d19e6c"; // the GitHub skill
+    await db.exec(`
+      insert into prompts (id, slug, author_id, kind, title, prompt_text, lang, model, status, purpose)
+      values
+        ('${empty}', 'xlsx-2', '${UID}', 'agent', 'Xlsx', 'x', 'en', 'claude', 'published', '{}'),
+        ('${kept}', 'github-2', '${UID}', 'agent', 'Github', 'x', 'en', 'claude', 'published', '{"en":"Mine"}');
+    `);
+    await db.exec(lines);
+    const { rows } = await db.query(
+      `select slug, purpose from prompts where id in ('${empty}', '${kept}') order by slug`,
+    );
+    expect(rows).toEqual([
+      { slug: "github-2", purpose: { en: "Mine" } },
+      {
+        slug: "xlsx-2",
+        purpose: {
+          en: "Create and edit Excel files with working formulas and charts",
+          vi: "Tạo và sửa file Excel có công thức và biểu đồ chạy được",
+        },
+      },
+    ]);
+  });
+});
+
 describe("migration runner", () => {
   it("commits a migration and its record together: a failing file leaves nothing behind", async () => {
     const dir = mkdtempSync(join(tmpdir(), "montakun-migrations-"));
