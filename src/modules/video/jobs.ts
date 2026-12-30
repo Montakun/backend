@@ -89,14 +89,14 @@ async function fail(
       finishedAt: deps.now(),
     });
     if (moved && job.countsQuota) await returnQuota(tx, job);
-    return { moved, crossed: moved && charged ? await bookCost(tx, job) : null };
+    return { moved, crossed: moved && charged ? await bookCost(deps, tx, job) : null };
   });
   await warnOwner(deps, crossed);
   return failed ?? (await find(deps, job.id))!;
 }
 
-const bookCost = (tx: Db, job: Job) =>
-  recordCost(tx, job, (job.input as GenerateInput).duration, QUALITY);
+const bookCost = (deps: AppDeps, tx: Db, job: Job) =>
+  recordCost(tx, job, (job.input as GenerateInput).duration, QUALITY, deps.now());
 
 async function publicJob(deps: AppDeps, job: Job) {
   const input = job.input as GenerateInput;
@@ -197,7 +197,7 @@ export async function startJob(
 
   const job = await inTransaction(deps, async (tx) => {
     await takeQuota(tx, limits, deps.now());
-    await checkBudget(tx, estimate);
+    await checkBudget(tx, estimate, deps.now());
     const [created] = await tx
       .insert(s.generationJobs)
       .values({ ...values, estimateUsd: String(estimate) })
@@ -339,7 +339,7 @@ async function saveClip(
       });
       await rememberClip(tx, job.promptHash, job.id);
     }
-    return { moved, crossed: moved && (await bookCost(tx, job)) };
+    return { moved, crossed: moved && (await bookCost(deps, tx, job)) };
   });
   await warnOwner(deps, crossed);
   return done ?? (await find(deps, job.id))!;
