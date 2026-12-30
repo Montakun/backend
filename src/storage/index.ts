@@ -3,6 +3,7 @@ import { createLocalStorage, type LocalStorage } from "./local";
 import { createR2 } from "./r2";
 
 export * from "./limits";
+export { readAtMost } from "./read";
 export { createR2, type R2Config } from "./r2";
 export { createLocalStorage, type LocalStorage } from "./local";
 
@@ -13,6 +14,8 @@ export interface Storage {
     mime: string,
     size: number,
   ): Promise<{ uploadUrl: string; headers: Record<string, string>; expiresIn: number }>;
+  /** Stores a file the server itself has (a smaller copy of a picture). Replaces an existing one. */
+  put(key: string, mime: string, bytes: Uint8Array): Promise<void>;
   /** Public URL of a stored key. Absolute paths (seed media under /seed) pass through. */
   publicUrl(key: string): string;
   /** Present only in local mode. */
@@ -28,6 +31,7 @@ export function createStorage(env: BackendEnv): Storage {
     return {
       kind: "r2",
       presignPut: client.presignPut,
+      put: client.put,
       publicUrl: (k) => (passThrough(k) ? k : client.publicUrl(k)),
     };
   }
@@ -35,6 +39,7 @@ export function createStorage(env: BackendEnv): Storage {
   return {
     kind: "local",
     presignPut: local.presignPut,
+    put: (key, _mime, bytes) => local.write(key, bytes),
     publicUrl: (k) => (passThrough(k) ? k : local.publicUrl(k)),
     local,
   };
