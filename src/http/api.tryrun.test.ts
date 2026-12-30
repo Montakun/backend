@@ -11,6 +11,7 @@ import {
 } from "../modules/tryrun";
 import type { AppDeps } from "./types";
 import { createMockProvider, VideoProviderError } from "../modules/video";
+import { sniffMatches } from "../storage";
 import { createTestApi, type TestApi } from "../test/api";
 
 /** "Try it" on the system model (backlog item 1) and LLM verification (item 3). */
@@ -82,6 +83,11 @@ describe("try-run", () => {
     const polled = await t.get(`/try-runs/${r.json.id}`, "khanhvy");
     expect(polled.json.status).toBe("done");
     expect(polled.json.resultUrl).toMatch(/\.mp4$/);
+    const clip = await t.app.request(polled.json.resultUrl);
+    expect(clip.status).toBe(200);
+    expect(clip.headers.get("content-type")).toBe("video/mp4");
+    expect(sniffMatches("video/mp4", new Uint8Array(await clip.arrayBuffer()))).toBe(true);
+    expect((await t.get("/samples/package.json")).status).toBe(404);
     expect((await t.get(`/try-runs/${r.json.id}`, "lananh")).status).toBe(404);
   });
 

@@ -37,8 +37,8 @@ export function publicRun(run: Run, image?: { mime: string; base64: string }) {
 
 /**
  * Which kinds can be tried right now. A deployed server never sells a mock result: the mock
- * video provider only points at sample clips that do not exist on the site, so users paid
- * 1 Credit for an empty player (bug 2026-12-18). Locally the mocks stay on for development.
+ * video provider only returns a sample clip, so users would pay 1 Credit for a test pattern
+ * (bug 2026-12-18). Locally the mocks stay on for development.
  */
 export async function tryRunSupport(deps: AppDeps) {
   return { image: canSell(deps, deps.ai.image.provider), video: !!(await tryVideo(deps)) };

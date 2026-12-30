@@ -20,21 +20,21 @@ describe("mock provider", () => {
   const input = { prompt: "cat", seconds: 6, aspect: "9:16" } as const;
   afterEach(() => vi.restoreAllMocks());
 
-  it("runs, reports progress, then finishes with a sample clip of the right aspect", async () => {
+  it("runs, reports progress, then finishes with a sample clip of the right aspect and length", async () => {
     let t = 0;
     const p = createMockProvider({ durationMs: 1_000, now: () => t });
     const tall = await p.submit(input);
-    const wide = await p.submit({ ...input, aspect: "16:9" });
+    const wide = await p.submit({ ...input, aspect: "16:9", seconds: 5 });
     t = 500;
     expect(await p.check(tall.externalId)).toEqual({ status: "running", progress: 50 });
     t = 1_000;
     expect(await p.check(tall.externalId)).toEqual({
       status: "done",
-      url: "/samples/mock-9x16.mp4",
+      url: "/api/samples/mock-9x16-8s.mp4",
     });
     expect(await p.check(wide.externalId)).toEqual({
       status: "done",
-      url: "/samples/mock-16x9.mp4",
+      url: "/api/samples/mock-16x9-5s.mp4",
     });
   });
 

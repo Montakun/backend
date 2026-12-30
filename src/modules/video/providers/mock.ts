@@ -7,8 +7,6 @@ export interface MockProviderOptions {
   durationMs?: number;
   /** Prompts containing this marker fail, so the error path can be tested. */
   failMarker?: string;
-  /** Sample clips served from the app's public folder. */
-  sampleUrls?: readonly string[];
   now?: () => number;
 }
 
@@ -22,6 +20,10 @@ interface MockJob {
   url: string;
 }
 
+/** Clips in samples/, served by GET /api/samples/:file. */
+const sampleUrl = ({ aspect, seconds }: SubmitInput) =>
+  `/api/samples/mock-${aspect.replace(":", "x")}-${seconds <= 5 ? 5 : 8}s.mp4`;
+
 /**
  * Free provider for development and tests: no network, no cost.
  * Jobs live in memory, so a restart loses them.
@@ -33,7 +35,6 @@ export function createMockProvider(opts: MockProviderOptions = {}): VideoProvide
     opts.durationMs ??
     MIN_DURATION_MS + Math.round(Math.random() * (MAX_DURATION_MS - MIN_DURATION_MS));
   const failMarker = opts.failMarker ?? "#fail";
-  const samples = opts.sampleUrls ?? ["/samples/mock-9x16.mp4", "/samples/mock-16x9.mp4"];
 
   return {
     name: "mock",
@@ -46,7 +47,7 @@ export function createMockProvider(opts: MockProviderOptions = {}): VideoProvide
         startedAt: t,
         readyAt: t + duration(),
         willFail: input.prompt.includes(failMarker),
-        url: (input.aspect === "9:16" ? samples[0] : samples[1]) ?? samples[0]!,
+        url: sampleUrl(input),
       });
       return { externalId: id };
     },
