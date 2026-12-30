@@ -24,10 +24,10 @@ beforeEach(() => {
   check.mockReset().mockResolvedValue({ status: "running" });
 });
 
-async function picture(as = me, bytes = PNG, mime = "image/png") {
+async function picture(as = me, bytes = PNG) {
   const { json } = await t.call("POST", "/uploads", {
     as,
-    body: { fileName: "a.png", mime, size: bytes.length, purpose: "library" },
+    body: { fileName: "a.png", mime: "image/png", size: bytes.length, purpose: "library" },
   });
   await t.app.request(json.uploadUrl, {
     method: "PUT",
@@ -62,13 +62,17 @@ describe("starting from a picture", () => {
   });
 
   it("takes only the viewer's own usable pictures", async () => {
-    const wav = new Uint8Array(Buffer.from("GIF89a..."));
+    const video = await picture();
+    await t.db
+      .update(s.assets)
+      .set({ kind: "video", mime: "video/mp4" })
+      .where(eq(s.assets.id, video));
     const removed = await picture();
     await t.db.update(s.assets).set({ deletedAt: new Date() }).where(eq(s.assets.id, removed));
     for (const id of [
       await picture("khanhvy"),
       removed,
-      await picture(me, wav, "image/gif"),
+      video,
       "00000000-0000-4000-8000-0000000000ff",
       "not-an-id",
     ])

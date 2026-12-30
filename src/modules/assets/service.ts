@@ -137,15 +137,13 @@ export async function listAssets(deps: AppDeps, user: SessionUser, q: z.infer<ty
   );
 }
 
-const FRAME_MIMES = ["image/png", "image/jpeg", "image/webp"];
-
 /** One of the viewer's own pictures with its bytes, to start a clip from. */
 export async function ownPicture(deps: AppDeps, user: SessionUser, id: string) {
   const [asset] = await deps.db.select().from(s.assets).where(eq(s.assets.id, id));
   const mine = asset?.ownerId === user.id && asset.status === "ready" && !asset.deletedAt;
   if (!mine) throw new ApiError(400, "BAD_REQUEST", "No such picture in your library");
-  if (!asset.mime || !FRAME_MIMES.includes(asset.mime))
-    throw new ApiError(400, "BAD_REQUEST", "Choose a PNG, JPEG or WebP picture");
+  if (asset.kind !== "image" || !asset.mime)
+    throw new ApiError(400, "BAD_REQUEST", "Choose a picture");
   const bytes = await deps.storage.read(asset.storageKey);
   if (!bytes) throw new ApiError(409, "CONFLICT", "The picture is missing from storage");
   return { url: deps.storage.publicUrl(asset.storageKey), mime: asset.mime, bytes };
