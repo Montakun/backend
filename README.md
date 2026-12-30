@@ -156,7 +156,7 @@ Chưa có lần nào thì API không trả `lastTried`; không lấy ngày đăn
 
 `POST /api/uploads` kiểm tra loại và dung lượng theo `LIMITS` (ảnh 20 MB, video 100 MB và 60 giây, avatar 2 MB, cover 5 MB, file skill 10 MB) trước khi ký URL. Có `R2_*` thì trả presigned PUT của R2; không có thì trả URL local ký HMAC. Khi nhận file local, backend kiểm tra chữ ký, kích thước (đọc tối đa đúng số byte đã ký, kể cả khi body gửi dạng chunked) và magic bytes, và mỗi key chỉ ghi được một lần; khi trả file thì dùng `Content-Type` đã lưu lúc ký, kèm `X-Content-Type-Options: nosniff`. Ở production mà không có R2, backend đòi `UPLOAD_SIGNING_SECRET` (hoặc `SESSION_SECRET`) dài ít nhất 32 ký tự. Body JSON của mọi request khác tối đa 1 MB.
 
-Thư viện của Montakun Video dùng `purpose: "library"`: mp4, webm, mov, png, jpg, webp, gif, mp3, wav, tối đa 200 MB. Sau khi PUT xong, trình duyệt gọi `POST /api/assets` với `key` cùng kích thước, thời lượng và `thumbnailKey` (cũng là một file `library`). Backend kiểm tra file đã nằm trong kho và đúng dung lượng đã ký, rồi tạo dòng `assets`. Gọi lại với cùng `key` trả về asset cũ.
+Thư viện của Montakun Video dùng `purpose: "library"`: video mp4, webm, mov tới 200 MB; ảnh png, jpg, webp tới 10 MB; nhạc mp3, wav, m4a tới 30 MB. Sau khi PUT xong, trình duyệt gọi `POST /api/assets` với `key` cùng kích thước, thời lượng và `thumbnailKey` (cũng là một file `library`). Backend kiểm tra file đã nằm trong kho và đúng dung lượng đã ký, rồi tạo dòng `assets`. Gọi lại với cùng `key` trả về asset cũ.
 
 ## Gen clip (Montakun Video)
 
