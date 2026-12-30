@@ -67,6 +67,17 @@ describe("the limit", () => {
     expect(r.text).not.toMatch(/\d+\.\d+|usd/i);
   });
 
+  it("starts again with the month in Hà Nội", async () => {
+    await saveSettings(t.db, { budget_usd: 0.2 });
+    expect((await finish()).status).toBe("done");
+    expect((await generate()).status).toBe(503);
+    const newYear = Date.parse("2026-12-31T17:00:00Z"); // 00:00 on 1 January in Hà Nội
+    t.advance(newYear - t.now().getTime() - 1);
+    expect((await generate()).status).toBe(503);
+    t.advance(1);
+    expect((await generate()).status).toBe(201);
+  });
+
   it("does not use up the person's quota when it refuses", async () => {
     await saveSettings(t.db, { budget_usd: 0.1 });
     const used = async () => (await t.get("/generate", me)).json.quota.user.used;
@@ -151,7 +162,7 @@ describe("the 80% warning", () => {
     await finish();
     await finish();
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0]![0].text).toContain("0.80 of 1.00 USD (80%)");
+    expect(send.mock.calls[0]![0].text).toContain("0.80 of 1.00 USD this month (80%)");
   });
 
   it("does not lose the clip when the mail cannot be sent", async () => {
