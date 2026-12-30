@@ -51,12 +51,17 @@ describe("fal queue", () => {
     });
   });
 
-  it("cancels a request", async () => {
+  it.each([
+    ["IN_QUEUE", false, 2],
+    ["IN_PROGRESS", true, 2],
+    ["COMPLETED", true, 1], // too late to cancel
+  ])("cancels a request that is %s (may cost money: %s)", async (status, charged, calls) => {
     const { provider, fetcher } = fal(wan22, {
+      "GET fal-ai/wan/requests/r1/status": [200, { status }],
       "PUT fal-ai/wan/requests/r1/cancel": [202, { status: "CANCELLATION_REQUESTED" }],
     });
-    await provider.cancel!("r1");
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(await provider.cancel!("r1")).toEqual({ charged });
+    expect(fetcher).toHaveBeenCalledTimes(calls);
   });
 
   const blocked = {

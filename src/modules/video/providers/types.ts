@@ -32,8 +32,11 @@ export interface VideoProvider {
   clipSeconds(seconds: number): number;
   submit(input: SubmitInput): Promise<{ externalId: string }>;
   check(externalId: string): Promise<CheckResult>;
-  /** Only for providers that can stop a job. */
-  cancel?(externalId: string): Promise<void>;
+  /**
+   * Only for providers that can stop a job. `charged`: it may cost money all the same, because the
+   * model had already started.
+   */
+  cancel?(externalId: string): Promise<{ charged: boolean }>;
   /**
    * Only for providers that call us when a job ends: the job's external id, or null when the
    * message is not really from the provider.

@@ -71,6 +71,7 @@ export function createMockProvider(opts: MockProviderOptions = {}): VideoProvide
     },
     async cancel(externalId: string) {
       jobs.delete(externalId);
+      return { charged: false };
     },
   };
 }

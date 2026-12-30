@@ -135,7 +135,10 @@ export function createFalProvider(
     },
     verifyWebhook: falWebhookVerifier(fetcher),
     async cancel(externalId) {
-      await call("PUT", `${app}/requests/${encodeURIComponent(externalId)}/cancel`);
+      const request = `${app}/requests/${encodeURIComponent(externalId)}`;
+      const { status } = await call<{ status: string }>("GET", `${request}/status`);
+      if (status !== "COMPLETED") await call("PUT", `${request}/cancel`);
+      return { charged: status !== "IN_QUEUE" };
     },
   };
 }

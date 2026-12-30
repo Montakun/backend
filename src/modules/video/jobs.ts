@@ -239,11 +239,71 @@ export async function startJob(
     const { code, message } = toVideoProviderError(err);
     return publicJob(deps, await fail(deps, job, code, message));
   }
-  const running = await move(deps.db, job, "running", {
-    providerJobId: externalId,
-    submittedAt: deps.now(),
+  const sent = { providerJobId: externalId, submittedAt: deps.now() };
+  const running = await move(deps.db, job, "running", sent);
+  if (running) return publicJob(deps, running);
+
+  // Canceled while it was on its way: the provider does not know that yet.
+  const charged = await stopAtProvider(deps, { ...job, ...sent });
+  const { canceled, crossed } = await inTransaction(deps, async (tx) => {
+    const [canceled] = await tx
+      .update(s.generationJobs)
+      .set(sent)
+      .where(eq(s.generationJobs.id, job.id))
+      .returning();
+    return { canceled: canceled!, crossed: charged ? await bookCost(deps, tx, job) : null };
   });
-  return publicJob(deps, running ?? (await find(deps, job.id))!);
+  await warnOwner(deps, crossed);
+  return publicJob(deps, canceled);
+}
+
+/** Tells the provider to stop. Returns whether the job may cost money all the same. */
+async function stopAtProvider(deps: AppDeps, job: Job): Promise<boolean> {
+  let paid = false;
+  try {
+    const provider = deps.videoProviders.get(job.provider);
+    paid = provider.paid;
+    if (!provider.cancel) return paid;
+    return (await provider.cancel(job.providerJobId!)).charged && paid;
+  } catch (err) {
+    // The person's wish counts, so the job ends here. We may still get the bill.
+    console.warn("cancel failed", job.id, err instanceof Error ? err.message : err);
+    return paid;
+  }
+}
+
+/**
+ * POST /api/jobs/:id/cancel: owner only. Before the model has started, the clip goes back into
+ * today's quota. After that it may cost money, so it stays counted: otherwise starting and
+ * canceling again and again would use up the budget.
+ */
+export async function cancelJob(deps: AppDeps, user: SessionUser, id: string) {
+  const job = await find(deps, id);
+  if (!job || job.ownerId !== user.id) throw new ApiError(404, "NOT_FOUND", "No such job");
+  if (job.status === "canceled") return publicJob(deps, job);
+  if (!canMove(job.status, "canceled"))
+    throw new ApiError(409, "CONFLICT", "This job has already ended", { status: job.status });
+
+  // Polls must not take a stopped request for a failed one in the meantime.
+  const mine = !busy.has(id);
+  if (mine) busy.add(id);
+  try {
+    const charged = job.providerJobId ? await stopAtProvider(deps, job) : false;
+    const { canceled, crossed } = await inTransaction(deps, async (tx) => {
+      const canceled = await move(tx, job, "canceled", {
+        countsQuota: job.countsQuota && charged,
+        finishedAt: deps.now(),
+      });
+      if (canceled && job.countsQuota && !charged) await returnQuota(tx, job);
+      return { canceled, crossed: canceled && charged ? await bookCost(deps, tx, job) : null };
+    });
+    await warnOwner(deps, crossed);
+    if (canceled) return publicJob(deps, canceled);
+  } finally {
+    if (mine) busy.delete(id);
+  }
+  // It was sent, or it ended, while we were at it: look again.
+  return cancelJob(deps, user, id);
 }
 
 /** GET /api/jobs/:id: owner only; a running job is brought up to date first. */

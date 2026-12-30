@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { body, noStore, requireUser, uuidParam } from "../../http/helpers";
 import { ApiError, type AppEnv } from "../../http/types";
-import { generateSchema, getJob, jobReported, startJob } from "./jobs";
+import { cancelJob, generateSchema, getJob, jobReported, startJob } from "./jobs";
 import type { VideoProvider } from "./providers";
 import { quotaToday } from "./quota";
 
@@ -25,12 +25,18 @@ export const generateRoutes = new Hono<AppEnv>()
     return c.json(await startJob(c.get("deps"), user, await body(c, generateSchema)), 201);
   });
 
-/** GET /api/jobs/:id: polled by the editor until the job is done, failed or canceled. */
-export const jobRoutes = new Hono<AppEnv>().get("/:id", async (c) => {
-  const user = requireUser(c);
-  noStore(c);
-  return c.json(await getJob(c.get("deps"), user, uuidParam(c)));
-});
+export const jobRoutes = new Hono<AppEnv>()
+  /** GET /api/jobs/:id: polled by the editor until the job is done, failed or canceled. */
+  .get("/:id", async (c) => {
+    const user = requireUser(c);
+    noStore(c);
+    return c.json(await getJob(c.get("deps"), user, uuidParam(c)));
+  })
+  .post("/:id/cancel", async (c) => {
+    const user = requireUser(c);
+    noStore(c);
+    return c.json(await cancelJob(c.get("deps"), user, uuidParam(c)));
+  });
 
 /**
  * POST /api/webhooks/:provider: a provider reports a finished job, so the clip is saved even when
