@@ -89,7 +89,7 @@ export type CardRow = {
   kind: PromptKind;
   title: string;
   lang: PromptLang;
-  translations: Partial<Record<PromptLang, { title: string; prompt: string }>>;
+  translations: Partial<Record<PromptLang, { title?: string; prompt: string }>>;
   purpose: Purpose;
   needs: StoredNeeds | null;
   model: string;

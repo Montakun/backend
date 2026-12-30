@@ -1007,6 +1007,7 @@ export async function updatePrompt(
         purpose,
         // A translation of the old text would now say something else.
         ...((input.promptText !== undefined && input.promptText !== p.promptText) ||
+        // Seed prompts have a translated title.
         (input.title !== undefined && input.title !== p.title) ||
         (input.lang && input.lang !== p.lang)
           ? { translations: {} }

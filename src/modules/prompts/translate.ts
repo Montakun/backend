@@ -60,8 +60,8 @@ async function translateAndKeep(
   to: PromptLang,
 ): Promise<string> {
   const text = await ai.translator.translate({ text: p.promptText, from: p.lang, to });
-  // Only the prompt is translated: the title stays as the author wrote it.
-  const kept = JSON.stringify({ [to]: { title: p.title, prompt: text } });
+  // Only the prompt: cards everywhere would show a translated title as if the author wrote it.
+  const kept = JSON.stringify({ [to]: { prompt: text } });
   await db
     .update(s.prompts)
     .set({

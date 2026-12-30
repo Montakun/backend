@@ -49,6 +49,7 @@ describe("translating a prompt", () => {
     expect(after).toMatchObject({ canTranslate: false, translation: r.json });
     expect(after.promptText).toBe("A lantern seller");
     expect(after.title).toEqual(before.title);
+    expect(after).not.toHaveProperty("titleTranslations.vi");
   });
 
   it("asks once when several people click at the same time", async () => {
