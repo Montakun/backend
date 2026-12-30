@@ -1,12 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { schema as s } from "../../db";
+import { schema as s, type Db } from "../../db";
 import { body, noStore, requireUser } from "../../http/helpers";
 import { limitRequest } from "../../http/limits";
 import { ApiError, type AppEnv, type Ctx } from "../../http/types";
-import { checkUploadFor, objectKey, sniffMatches, UPLOAD_PURPOSES } from "../../storage";
+import {
+  checkUploadFor,
+  objectKey,
+  readAtMost,
+  sniffMatches,
+  UPLOAD_PURPOSES,
+} from "../../storage";
 
 const keyFromPath = (c: Ctx) => {
   const i = c.req.path.indexOf("/uploads/local/");
@@ -17,32 +23,18 @@ const keyFromPath = (c: Ctx) => {
   }
 };
 
-/**
- * Reads the request body but stops at `max` bytes, so a chunked body (no Content-Length)
- * cannot make the server buffer more than was signed for. null = too many bytes.
- */
-async function readAtMost(req: Request, max: number): Promise<Uint8Array | null> {
-  if (!req.body) return new Uint8Array(0);
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.length;
-    if (total > max) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    chunks.push(value);
-  }
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const ch of chunks) {
-    out.set(ch, at);
-    at += ch.length;
-  }
-  return out;
+/** Type of a finished file: uploaded through a signed URL, or saved by the server as an asset. */
+async function storedMime(db: Db, key: string): Promise<string | null> {
+  const [upload] = await db
+    .select({ mime: s.uploads.mime })
+    .from(s.uploads)
+    .where(and(eq(s.uploads.key, key), eq(s.uploads.status, "uploaded")));
+  if (upload) return upload.mime;
+  const [asset] = await db
+    .select({ mime: s.assets.mime })
+    .from(s.assets)
+    .where(and(eq(s.assets.storageKey, key), eq(s.assets.status, "ready")));
+  return asset?.mime ?? null;
 }
 
 function localStorage(c: Ctx) {
@@ -112,7 +104,7 @@ export const uploadRoutes = new Hono<AppEnv>()
     const declared = Number(c.req.header("content-length") ?? NaN);
     if (Number.isFinite(declared) && declared > u.size)
       throw new ApiError(413, "PAYLOAD_TOO_LARGE", "More bytes than signed for");
-    const bytes = await readAtMost(c.req.raw, u.size);
+    const bytes = await readAtMost(c.req.raw.body, u.size);
     if (!bytes) throw new ApiError(413, "PAYLOAD_TOO_LARGE", "More bytes than signed for");
     if (bytes.length !== u.size)
       throw new ApiError(400, "BAD_REQUEST", `Expected ${u.size} bytes, got ${bytes.length}`);
@@ -129,12 +121,12 @@ export const uploadRoutes = new Hono<AppEnv>()
   .get("/local/*", async (c) => {
     const local = localStorage(c);
     const key = keyFromPath(c);
-    const [u] = await c.get("deps").db.select().from(s.uploads).where(eq(s.uploads.key, key));
-    const bytes = u?.status === "uploaded" ? await local.read(key) : null;
-    if (!u || !bytes) throw new ApiError(404, "NOT_FOUND", "No such file");
-    const inline = u.mime.startsWith("image/") || u.mime.startsWith("video/");
+    const mime = await storedMime(c.get("deps").db, key);
+    const bytes = mime ? await local.read(key) : null;
+    if (!mime || !bytes) throw new ApiError(404, "NOT_FOUND", "No such file");
+    const inline = mime.startsWith("image/") || mime.startsWith("video/");
     return c.body(bytes as Uint8Array<ArrayBuffer>, 200, {
-      "Content-Type": u.mime,
+      "Content-Type": mime,
       "Content-Length": String(bytes.length),
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": "default-src 'none'; sandbox",

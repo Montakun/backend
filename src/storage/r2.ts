@@ -32,6 +32,11 @@ export function createR2(cfg: R2Config) {
       );
       return { uploadUrl, headers: { "Content-Type": mime }, expiresIn };
     },
+    async put(key: string, mime: string, bytes: Uint8Array) {
+      await s3.send(
+        new PutObjectCommand({ Bucket: cfg.bucket, Key: key, ContentType: mime, Body: bytes }),
+      );
+    },
     publicUrl: (key: string) => `${cfg.publicBaseUrl.replace(/\/$/, "")}/${key}`,
   };
 }

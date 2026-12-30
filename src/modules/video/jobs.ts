@@ -1,0 +1,262 @@
+import { and, eq, isNull, lte, or } from "drizzle-orm";
+import { z } from "zod";
+import { schema as s, type Db } from "../../db";
+import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
+import { objectKey } from "../../storage";
+import { downloadClip } from "./clip";
+import {
+  promptHash,
+  toVideoProviderError,
+  VideoProviderError,
+  type ProviderErrorCode,
+} from "./providers";
+
+type Job = typeof s.generationJobs.$inferSelect;
+type JobStatus = Job["status"];
+
+/** A provider is asked about a job at most this often, however many tabs are polling. */
+const CHECK_EVERY_MS = 3_000;
+
+export const generateSchema = z.object({
+  prompt: z.string().trim().min(3).max(500),
+  duration: z.union([z.literal(5), z.literal(8)]),
+  aspect: z.enum(["16:9", "9:16"]),
+});
+export type GenerateInput = z.infer<typeof generateSchema>;
+
+/** queued → failed: the provider refused the job, so it never ran. */
+const NEXT: Record<JobStatus, readonly JobStatus[]> = {
+  queued: ["running", "failed", "canceled"],
+  running: ["done", "failed", "canceled"],
+  done: [],
+  failed: [],
+  canceled: [],
+};
+export const canMove = (from: JobStatus, to: JobStatus) => NEXT[from].includes(to);
+
+/** Moves a job on, or returns null when it is no longer in the status it was read with. */
+async function move(
+  db: Db,
+  job: Job,
+  to: JobStatus,
+  set: Partial<typeof s.generationJobs.$inferInsert>,
+): Promise<Job | null> {
+  if (!canMove(job.status, to)) throw new Error(`Job ${job.id}: ${job.status} → ${to}`);
+  const [moved] = await db
+    .update(s.generationJobs)
+    .set({ ...set, status: to })
+    .where(and(eq(s.generationJobs.id, job.id), eq(s.generationJobs.status, job.status)))
+    .returning();
+  return moved ?? null;
+}
+
+async function find(deps: AppDeps, id: string): Promise<Job | undefined> {
+  const [job] = await deps.db.select().from(s.generationJobs).where(eq(s.generationJobs.id, id));
+  return job;
+}
+
+async function fail(deps: AppDeps, job: Job, code: ProviderErrorCode, message: string) {
+  console.error("generation failed", job.id, code, message);
+  const failed = await move(deps.db, job, "failed", {
+    errorCode: code,
+    errorMessage: message,
+    finishedAt: deps.now(),
+  });
+  return failed ?? (await find(deps, job.id))!;
+}
+
+async function publicJob(deps: AppDeps, job: Job) {
+  const input = job.input as GenerateInput;
+  const [asset] = job.assetId
+    ? await deps.db
+        .select()
+        .from(s.assets)
+        .where(and(eq(s.assets.id, job.assetId), isNull(s.assets.deletedAt)))
+    : [];
+  return {
+    id: job.id,
+    status: job.status,
+    progress: job.progress,
+    prompt: input.prompt,
+    duration: input.duration,
+    aspect: input.aspect,
+    error: job.errorCode ? { code: job.errorCode } : null,
+    asset: asset
+      ? {
+          id: asset.id,
+          name: asset.name,
+          mime: asset.mime,
+          durationSec: asset.durationSec,
+          url: deps.storage.publicUrl(asset.storageKey),
+        }
+      : null,
+    createdAt: job.createdAt.toISOString(),
+    finishedAt: job.finishedAt?.toISOString() ?? null,
+  };
+}
+
+/** POST /api/generate: stores the job as queued, then hands it to the default provider. */
+export async function startJob(deps: AppDeps, user: SessionUser, input: GenerateInput) {
+  const provider = await deps.videoProviders.default().catch((err: unknown) => {
+    if (!(err instanceof VideoProviderError)) throw err;
+    console.error("no video provider", err.code, err.message);
+    throw new ApiError(503, "PROVIDER_UNAVAILABLE", "Generating video is not available right now");
+  });
+  const [config] = await deps.db
+    .select({ modelId: s.providerConfig.modelId })
+    .from(s.providerConfig)
+    .where(eq(s.providerConfig.name, provider.name));
+  const model = config?.modelId ?? provider.name;
+  const quality = "draft";
+  const [job] = await deps.db
+    .insert(s.generationJobs)
+    .values({
+      ownerId: user.id,
+      provider: provider.name,
+      model,
+      input,
+      promptHash: promptHash({
+        prompt: input.prompt,
+        provider: provider.name,
+        model,
+        seconds: input.duration,
+        aspect: input.aspect,
+        quality,
+      }),
+      createdAt: deps.now(),
+    })
+    .returning();
+
+  let externalId: string;
+  try {
+    ({ externalId } = await provider.submit({
+      prompt: input.prompt,
+      seconds: input.duration,
+      aspect: input.aspect,
+      quality,
+    }));
+  } catch (err) {
+    const { code, message } = toVideoProviderError(err);
+    return publicJob(deps, await fail(deps, job!, code, message));
+  }
+  const running = await move(deps.db, job!, "running", {
+    providerJobId: externalId,
+    submittedAt: deps.now(),
+  });
+  return publicJob(deps, running ?? (await find(deps, job!.id))!);
+}
+
+/** GET /api/jobs/:id: owner only; a running job is brought up to date first. */
+export async function getJob(deps: AppDeps, user: SessionUser, id: string) {
+  const job = await find(deps, id);
+  if (!job || job.ownerId !== user.id) throw new ApiError(404, "NOT_FOUND", "No such job");
+  return publicJob(deps, job.status === "running" ? await refresh(deps, job) : job);
+}
+
+/** Jobs this process is asking about or saving: a slow download outlasts CHECK_EVERY_MS. */
+const busy = new Set<string>();
+
+async function refresh(deps: AppDeps, job: Job): Promise<Job> {
+  if (busy.has(job.id)) return job;
+  busy.add(job.id);
+  try {
+    const claimed = await claimCheck(deps, job);
+    return claimed ? await advance(deps, claimed) : (await find(deps, job.id))!;
+  } finally {
+    busy.delete(job.id);
+  }
+}
+
+/** Only one request gets to ask the provider per CHECK_EVERY_MS, across all servers. */
+async function claimCheck(deps: AppDeps, job: Job): Promise<Job | undefined> {
+  const t = s.generationJobs;
+  const now = deps.now();
+  const [claimed] = await deps.db
+    .update(t)
+    .set({ lastCheckedAt: now })
+    .where(
+      and(
+        eq(t.id, job.id),
+        eq(t.status, "running"),
+        or(isNull(t.lastCheckedAt), lte(t.lastCheckedAt, new Date(now.getTime() - CHECK_EVERY_MS))),
+      ),
+    )
+    .returning();
+  return claimed;
+}
+
+type Progress =
+  | { status: "running"; progress?: number }
+  | { status: "failed"; code: ProviderErrorCode; message: string }
+  | { status: "done"; clip: Awaited<ReturnType<typeof downloadClip>> };
+
+async function askProvider(deps: AppDeps, job: Job): Promise<Progress> {
+  try {
+    const r = await deps.videoProviders.get(job.provider).check(job.providerJobId!);
+    if (r.status === "failed") return { status: "failed", code: r.error, message: r.error };
+    return r.status === "done" ? { status: "done", clip: await downloadClip(r.url) } : r;
+  } catch (err) {
+    const { code, message } = toVideoProviderError(err);
+    // The job itself may be fine: ask again at the next poll instead of losing a paid clip.
+    if (code === "PROVIDER_UNAVAILABLE" || code === "TIMEOUT") {
+      console.warn("provider did not answer", job.id, code, message);
+      return { status: "running" };
+    }
+    return { status: "failed", code, message };
+  }
+}
+
+async function advance(deps: AppDeps, job: Job): Promise<Job> {
+  const r = await askProvider(deps, job);
+  if (r.status === "failed") return fail(deps, job, r.code, r.message);
+  if (r.status === "running") {
+    if (r.progress === undefined) return job;
+    const [updated] = await deps.db
+      .update(s.generationJobs)
+      .set({ progress: r.progress })
+      .where(and(eq(s.generationJobs.id, job.id), eq(s.generationJobs.status, "running")))
+      .returning();
+    return updated ?? (await find(deps, job.id))!;
+  }
+  return saveClip(deps, job, r.clip);
+}
+
+/**
+ * Copies the clip to our storage (provider links expire) and adds it to the owner's library.
+ * The asset id is the job id, so a repeated attempt writes the same file.
+ */
+async function saveClip(
+  deps: AppDeps,
+  job: Job,
+  { bytes, mime }: { bytes: Uint8Array; mime: string },
+): Promise<Job> {
+  const input = job.input as GenerateInput;
+  const storageKey = objectKey(job.ownerId, job.id, "clip", mime);
+  await deps.storage.put(storageKey, mime, bytes);
+  const done = await deps.db.transaction(async (tx) => {
+    const db = tx as unknown as Db;
+    const moved = await move(db, job, "done", {
+      assetId: job.id,
+      progress: 100,
+      finishedAt: deps.now(),
+    });
+    if (moved)
+      await db.insert(s.assets).values({
+        id: job.id,
+        ownerId: job.ownerId,
+        projectId: job.projectId,
+        kind: "video",
+        source: "ai",
+        status: "ready",
+        name: input.prompt.slice(0, 80),
+        storageKey,
+        mime,
+        sizeBytes: bytes.length,
+        durationSec: input.duration,
+        jobId: job.id,
+        createdAt: deps.now(),
+      });
+    return moved;
+  });
+  return done ?? (await find(deps, job.id))!;
+}

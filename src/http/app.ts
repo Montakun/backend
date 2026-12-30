@@ -34,7 +34,13 @@ import {
   tryRunRoutes,
   type SystemAi,
 } from "../modules/tryrun";
-import { createVideoProviders, sampleRoutes, type ProviderFactories } from "../modules/video";
+import {
+  createVideoProviders,
+  generateRoutes,
+  jobRoutes,
+  sampleRoutes,
+  type ProviderFactories,
+} from "../modules/video";
 import {
   commentRoutes,
   leaderboardRoutes,
@@ -358,6 +364,8 @@ export function createApi(options: ApiOptions = {}) {
     .route("/credit", creditRoutes)
     .route("/uploads", uploadRoutes)
     .route("/samples", sampleRoutes)
+    .route("/generate", generateRoutes)
+    .route("/jobs", jobRoutes)
     .route("/articles", articleRoutes)
     .route("/admin/articles", adminArticleRoutes)
     .route("/feedback", feedbackRoutes)

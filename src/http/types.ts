@@ -25,6 +25,7 @@ export type ErrorCode =
   | "UNSAFE_MEDIA"
   | "CHAT_FULL"
   | "UPSTREAM_FAILED"
+  | "PROVIDER_UNAVAILABLE"
   | "OVERLOADED"
   | "INTERNAL";
 
