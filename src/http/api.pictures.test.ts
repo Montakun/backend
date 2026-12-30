@@ -59,13 +59,13 @@ beforeEach(async () => {
   await t.db.delete(s.promptMedia).where(like(s.promptMedia.storageKey, "u/%"));
 });
 
-it("makes two smaller WebP copies once, and the API lists them", async () => {
+it("makes smaller WebP copies once, and the API lists them", async () => {
   store(key(1), await photo(2000, 1000).jpeg().toBuffer());
   const m = await add({ position: 9 });
   expect(await run()).toMatchObject({ processed: 1, details: { skipped: 0, failed: 0, left: 0 } });
   const media = (await t.get(`/prompts/${prompt.slug}`)).json.mediaAll.at(-1);
   expect(media.id).toBe(m.id);
-  expect(media.resized.map((r: { width: number }) => r.width)).toEqual([480, 960]);
+  expect(media.resized.map((r: { width: number }) => r.width)).toEqual([480, 960, 1600]);
   for (const r of media.resized) {
     const res = await t.app.request(r.src);
     const { format, width, height } = await sharp(await res.arrayBuffer()).metadata();

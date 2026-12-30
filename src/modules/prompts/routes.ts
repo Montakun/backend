@@ -15,6 +15,7 @@ import { limitRequest } from "../../http/limits";
 import { describeError } from "../../http/log";
 import { ApiError, type AppDeps, type AppEnv } from "../../http/types";
 import { publicCard } from "./cards";
+import { resizePictures } from "./pictures";
 import {
   cardPage,
   createPrompt,
@@ -41,7 +42,6 @@ import {
   skillsQuery,
 } from "./skills";
 import { translatePrompt } from "./translate";
-import { resizePictures } from "./pictures";
 import type { Db } from "../../db";
 
 /** The author does not wait for it. What fails here is picked up by the hourly job. */

@@ -6,7 +6,13 @@ import { schema as s, type Db } from "../../db";
 import { body, noStore, requireUser } from "../../http/helpers";
 import { limitRequest } from "../../http/limits";
 import { ApiError, type AppEnv, type Ctx } from "../../http/types";
-import { checkUploadFor, objectKey, readAtMost, sniffMatches, UPLOAD_PURPOSES } from "../../storage";
+import {
+  checkUploadFor,
+  objectKey,
+  readAtMost,
+  sniffMatches,
+  UPLOAD_PURPOSES,
+} from "../../storage";
 
 const keyFromPath = (c: Ctx) => {
   const i = c.req.path.indexOf("/uploads/local/");
