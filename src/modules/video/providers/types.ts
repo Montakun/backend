@@ -31,6 +31,11 @@ export interface VideoProvider {
   check(externalId: string): Promise<CheckResult>;
   /** Only for providers that can stop a job. */
   cancel?(externalId: string): Promise<void>;
+  /**
+   * Only for providers that call us when a job ends: the job's external id, or null when the
+   * message is not really from the provider.
+   */
+  verifyWebhook?(headers: Headers, rawBody: Uint8Array): Promise<string | null>;
 }
 
 export const PROVIDER_NAMES = ["mock", "fal", "veo", "grok", "colabWan"] as const;

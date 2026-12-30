@@ -8,7 +8,7 @@ function fal(spec: typeof wan22, routes: Record<string, [number, unknown]>) {
     const [status, body] = routes[`${init!.method} ${path}`] ?? [404, { detail: `no ${path}` }];
     return new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
   });
-  return { provider: createFalProvider(spec, "secret", fetcher), fetcher };
+  return { provider: createFalProvider(spec, "secret", { fetcher }), fetcher };
 }
 const WAN = "fal-ai/wan/v2.2-a14b/text-to-video";
 const input = { prompt: "a cat", seconds: 5, aspect: "9:16", quality: "draft" } as const;

@@ -59,6 +59,9 @@ export function withStandardErrors(p: VideoProvider): VideoProvider {
     ...p,
     submit: (input) => standard(() => p.submit(input)),
     check: (externalId) => standard(() => p.check(externalId)),
+    ...(p.verifyWebhook
+      ? { verifyWebhook: (headers, raw) => standard(() => p.verifyWebhook!(headers, raw)) }
+      : {}),
     ...(p.cancel ? { cancel: (externalId) => standard(() => p.cancel!(externalId)) } : {}),
   };
 }

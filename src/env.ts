@@ -59,6 +59,15 @@ const schema = z
     DEFAULT_PROVIDER: z.enum(["mock", "fal", "veo", "grok", "colabWan"]).default("mock"),
     /** fal.ai key for the paid video providers (fal = Wan 2.2, veo = Veo 3.1 Lite). */
     FAL_KEY: optionalString,
+    /**
+     * Public address of this backend, for providers that report a finished clip themselves
+     * (POST /api/webhooks/:provider). Unset = the editor's polling alone finds out.
+     */
+    WEBHOOK_BASE_URL: z
+      .url()
+      .transform((v) => v.replace(/\/+$/, ""))
+      .optional()
+      .or(z.literal("").transform(() => undefined)),
     /** System AI for "Try it" images and prompt verification: mock (default) | cloudflare. */
     AI_PROVIDER: z.enum(["mock", "cloudflare"]).default("mock"),
     /** Cloudflare Workers AI: account id + API token with "Workers AI: Read" (+ Edit). */

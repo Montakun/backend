@@ -1,4 +1,5 @@
 import { VideoProviderError } from "./errors";
+import { falWebhookVerifier } from "./fal-webhook";
 import type { CheckResult, ProviderName, SubmitInput, VideoProvider } from "./types";
 
 /**
@@ -77,8 +78,14 @@ async function failure(res: Response): Promise<Error> {
 export function createFalProvider(
   spec: FalModel,
   key: string,
-  fetcher: typeof fetch = (...a) => fetch(...a),
+  opts: { webhookBaseUrl?: string; fetcher?: typeof fetch } = {},
 ): VideoProvider {
+  const fetcher: typeof fetch = opts.fetcher ?? ((...a) => fetch(...a));
+  const submitPath = opts.webhookBaseUrl
+    ? `${spec.model}?${new URLSearchParams({
+        fal_webhook: `${opts.webhookBaseUrl}/api/webhooks/${spec.name}`,
+      })}`
+    : spec.model;
   // Requests are addressed by <owner>/<app>, without the rest of the model path.
   const app = spec.model.split("/").slice(0, 2).join("/");
 
@@ -102,7 +109,7 @@ export function createFalProvider(
     paid: true,
     clipSeconds: spec.clipSeconds,
     async submit(input) {
-      const r = await call<{ request_id?: string }>("POST", spec.model, spec.input(input));
+      const r = await call<{ request_id?: string }>("POST", submitPath, spec.input(input));
       if (!r.request_id) throw new VideoProviderError("PROVIDER_ERROR", "fal: no request_id");
       return { externalId: r.request_id };
     },
@@ -115,6 +122,7 @@ export function createFalProvider(
       if (!video?.url) throw new VideoProviderError("PROVIDER_ERROR", "fal: no video in result");
       return { status: "done", url: video.url };
     },
+    verifyWebhook: falWebhookVerifier(fetcher),
     async cancel(externalId) {
       await call("PUT", `${app}/requests/${encodeURIComponent(externalId)}/cancel`);
     },

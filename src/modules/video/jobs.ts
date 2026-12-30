@@ -243,22 +243,37 @@ export async function getJob(deps: AppDeps, user: SessionUser, id: string) {
   return publicJob(deps, job.status === "running" ? await refresh(deps, job) : job);
 }
 
+/**
+ * A provider says that a job has ended. The message only tells us when to look: the result still
+ * comes from asking the provider, so a repeated or late message changes nothing. Returns the job,
+ * or null when there is none with this id (yet).
+ */
+export async function jobReported(deps: AppDeps, provider: string, externalId: string) {
+  const j = s.generationJobs;
+  const [job] = await deps.db
+    .select()
+    .from(j)
+    .where(and(eq(j.provider, provider), eq(j.providerJobId, externalId)));
+  if (!job) return null;
+  return job.status === "running" ? refresh(deps, job, 0) : job;
+}
+
 /** Jobs this process is asking about or saving: a slow download outlasts CHECK_EVERY_MS. */
 const busy = new Set<string>();
 
-async function refresh(deps: AppDeps, job: Job): Promise<Job> {
+async function refresh(deps: AppDeps, job: Job, everyMs = CHECK_EVERY_MS): Promise<Job> {
   if (busy.has(job.id)) return job;
   busy.add(job.id);
   try {
-    const claimed = await claimCheck(deps, job);
+    const claimed = await claimCheck(deps, job, everyMs);
     return claimed ? await advance(deps, claimed) : (await find(deps, job.id))!;
   } finally {
     busy.delete(job.id);
   }
 }
 
-/** Only one request gets to ask the provider per CHECK_EVERY_MS, across all servers. */
-async function claimCheck(deps: AppDeps, job: Job): Promise<Job | undefined> {
+/** Only one request gets to ask the provider per `everyMs`, across all servers. */
+async function claimCheck(deps: AppDeps, job: Job, everyMs: number): Promise<Job | undefined> {
   const t = s.generationJobs;
   const now = deps.now();
   const [claimed] = await deps.db
@@ -268,7 +283,7 @@ async function claimCheck(deps: AppDeps, job: Job): Promise<Job | undefined> {
       and(
         eq(t.id, job.id),
         eq(t.status, "running"),
-        or(isNull(t.lastCheckedAt), lte(t.lastCheckedAt, new Date(now.getTime() - CHECK_EVERY_MS))),
+        or(isNull(t.lastCheckedAt), lte(t.lastCheckedAt, new Date(now.getTime() - everyMs))),
       ),
     )
     .returning();

@@ -40,6 +40,7 @@ import {
   generateRoutes,
   jobRoutes,
   sampleRoutes,
+  webhookRoutes,
   type ProviderFactories,
 } from "../modules/video";
 import {
@@ -369,6 +370,7 @@ export function createApi(options: ApiOptions = {}) {
     .route("/samples", sampleRoutes)
     .route("/generate", generateRoutes)
     .route("/jobs", jobRoutes)
+    .route("/webhooks", webhookRoutes)
     .route("/articles", articleRoutes)
     .route("/admin/articles", adminArticleRoutes)
     .route("/feedback", feedbackRoutes)

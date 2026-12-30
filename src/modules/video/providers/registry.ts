@@ -8,15 +8,18 @@ import { PROVIDER_NAMES, type ProviderName, type VideoProvider } from "./types";
 export type ProviderFactories = Partial<Record<ProviderName, () => VideoProvider>>;
 
 /** A new provider is one file plus one line here; job logic does not change. */
-export function providerFactories(env: { FAL_KEY?: string }): ProviderFactories {
-  const falKey = () => {
+export function providerFactories(env: {
+  FAL_KEY?: string;
+  WEBHOOK_BASE_URL?: string;
+}): ProviderFactories {
+  const fal = (model: Parameters<typeof createFalProvider>[0]) => {
     if (!env.FAL_KEY) throw new VideoProviderError("PROVIDER_UNAVAILABLE", "FAL_KEY is not set");
-    return env.FAL_KEY;
+    return createFalProvider(model, env.FAL_KEY, { webhookBaseUrl: env.WEBHOOK_BASE_URL });
   };
   return {
     mock: () => createMockProvider(),
-    fal: () => createFalProvider(wan22, falKey()),
-    veo: () => createFalProvider(veo31Lite, falKey()),
+    fal: () => fal(wan22),
+    veo: () => fal(veo31Lite),
   };
 }
 
