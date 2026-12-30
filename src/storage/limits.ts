@@ -4,7 +4,7 @@ export const ALLOWED_MIME = {
   image: ["image/png", "image/jpeg", "image/webp", "image/gif"],
   video: ["video/mp4", "video/webm", "video/quicktime"],
   skill: ["text/markdown", "application/json", "application/zip", "application/octet-stream"],
-  audio: ["audio/mpeg", "audio/wav", "audio/x-wav"],
+  audio: ["audio/mpeg", "audio/wav", "audio/x-wav", "audio/mp4", "audio/x-m4a"],
 } as const;
 export type UploadKind = keyof typeof ALLOWED_MIME;
 
@@ -17,14 +17,20 @@ export const UPLOAD_PURPOSES = [
 ] as const;
 export type UploadPurpose = (typeof UPLOAD_PURPOSES)[number];
 
-/** Montakun Video library files (UC-LIB-02): footage is larger than a prompt's result. */
-export const LIBRARY_MAX_BYTES = 200 * 1024 * 1024;
+const MB = 1024 * 1024;
+
+/** Montakun Video library (design E06): its own types and sizes, not those of prompt results. */
+const LIBRARY = {
+  video: { mimes: ALLOWED_MIME.video, maxBytes: 200 * MB },
+  image: { mimes: ["image/png", "image/jpeg", "image/webp"], maxBytes: 10 * MB },
+  audio: { mimes: ALLOWED_MIME.audio, maxBytes: 30 * MB },
+} as const satisfies Record<string, { mimes: readonly string[]; maxBytes: number }>;
 
 const MAX_BYTES: Record<UploadKind, number> = {
   image: LIMITS.imageMaxBytes,
   video: LIMITS.videoMaxBytes,
   skill: LIMITS.skillFileMaxBytes,
-  audio: LIBRARY_MAX_BYTES,
+  audio: LIBRARY.audio.maxBytes,
 };
 
 export type UploadCheck =
@@ -49,9 +55,9 @@ export function checkUploadFor(purpose: UploadPurpose, mime: string, size: numbe
     case "library": {
       const kind = libraryKind(mime);
       if (!kind) return { ok: false, code: "MIME_NOT_ALLOWED" };
-      if (size <= 0 || size > LIBRARY_MAX_BYTES)
-        return { ok: false, code: "FILE_TOO_LARGE", maxBytes: LIBRARY_MAX_BYTES };
-      return { ok: true, kind, maxBytes: LIBRARY_MAX_BYTES };
+      const { maxBytes } = LIBRARY[kind];
+      if (size <= 0 || size > maxBytes) return { ok: false, code: "FILE_TOO_LARGE", maxBytes };
+      return { ok: true, kind, maxBytes };
     }
     case "skill-file":
       return checkUpload("skill", mime, size);
@@ -67,7 +73,7 @@ export function checkUploadFor(purpose: UploadPurpose, mime: string, size: numbe
 
 /** What a library file is on the timeline, or null when the editor cannot use it. */
 export function libraryKind(mime: string): "video" | "image" | "audio" | null {
-  return (["video", "image", "audio"] as const).find((k) => has(ALLOWED_MIME[k], mime)) ?? null;
+  return (["video", "image", "audio"] as const).find((k) => has(LIBRARY[k].mimes, mime)) ?? null;
 }
 
 const EXT: Record<string, string> = {
@@ -81,6 +87,8 @@ const EXT: Record<string, string> = {
   "audio/mpeg": "mp3",
   "audio/wav": "wav",
   "audio/x-wav": "wav",
+  "audio/mp4": "m4a",
+  "audio/x-m4a": "m4a",
   "text/markdown": "md",
   "application/json": "json",
   "application/zip": "zip",
@@ -116,6 +124,9 @@ export function sniffMatches(mime: string, bytes: Uint8Array): boolean {
       return at(0, 0x1a, 0x45, 0xdf, 0xa3);
     case "audio/mpeg":
       return ascii(0, "ID3") || (bytes[0] === 0xff && (bytes[1]! & 0xe0) === 0xe0);
+    case "audio/mp4":
+    case "audio/x-m4a":
+      return ascii(4, "ftyp");
     case "audio/wav":
     case "audio/x-wav":
       return ascii(0, "RIFF") && ascii(8, "WAVE");
