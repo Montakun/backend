@@ -1,10 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { and, eq, isNull, lte, or } from "drizzle-orm";
 import { z } from "zod";
 import { schema as s, type Db } from "../../db";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { objectKey } from "../../storage";
-import { publicAsset } from "../assets";
+import { ownPicture, publicAsset } from "../assets";
 import { checkBudget, recordCost, warnOwner } from "./budget";
 import { cachedClip, countCacheHit, rememberClip } from "./cache";
 import { downloadClip } from "./clip";
@@ -30,6 +30,8 @@ export const generateSchema = z.object({
   prompt: z.string().trim().min(3).max(500),
   duration: z.union([z.literal(5), z.literal(8)]),
   aspect: z.enum(["16:9", "9:16"]),
+  /** A picture from the library to use as the first frame. */
+  imageAssetId: z.uuid().optional(),
   /** "Generate again": make a new clip even when the same request already has one. */
   fresh: z.boolean().default(false),
 });
@@ -116,6 +118,7 @@ async function publicJob(deps: AppDeps, job: Job) {
     prompt: input.prompt,
     duration: input.duration,
     aspect: input.aspect,
+    imageAssetId: input.imageAssetId ?? null,
     /** Reused from an earlier identical request: free, and not counted in the quota. */
     cached: job.status === "done" && !job.providerJobId,
     error: job.errorCode ? { code: job.errorCode } : null,
@@ -179,7 +182,12 @@ export async function startJob(
     .select({ price: s.providerConfig.priceDraftUsd })
     .from(s.providerConfig)
     .where(eq(s.providerConfig.name, provider.name));
-  const { model } = provider;
+  if (input.imageAssetId && !provider.imageModel)
+    throw new ApiError(400, "BAD_REQUEST", "The current model cannot start from a picture", {
+      reason: "image_to_video_unavailable",
+    });
+  const image = input.imageAssetId ? await ownPicture(deps, user, input.imageAssetId) : undefined;
+  const model = image ? provider.imageModel! : provider.model;
   const price = Number(config?.price ?? 0);
   // Without a price the budget could not stop it.
   if (provider.paid && price <= 0) {
@@ -201,6 +209,7 @@ export async function startJob(
       seconds: input.duration,
       aspect: input.aspect,
       quality: QUALITY,
+      imageSha256: image && createHash("sha256").update(image.bytes).digest("hex"),
     }),
     createdAt: deps.now(),
   };
@@ -224,6 +233,7 @@ export async function startJob(
       seconds: input.duration,
       aspect: input.aspect,
       quality: QUALITY,
+      image,
     }));
   } catch (err) {
     const { code, message } = toVideoProviderError(err);

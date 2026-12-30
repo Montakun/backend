@@ -90,6 +90,28 @@ describe("fal queue", () => {
   });
 });
 
+describe("starting from a picture", () => {
+  const png = new Uint8Array([1, 2, 3]);
+  it.each([
+    [wan22, "fal-ai/wan/v2.2-a14b/image-to-video"],
+    [veo31Lite, "fal-ai/veo3.1/lite/image-to-video"],
+  ])("uses the image model of %o", async (spec, model) => {
+    const { provider, fetcher } = fal(spec, { [`POST ${model}`]: [200, { request_id: "r1" }] });
+    expect(provider.imageModel).toBe(model);
+    const sent = async (url: string) => {
+      await provider.submit({ ...input, image: { url, mime: "image/png", bytes: png } });
+      return JSON.parse(fetcher.mock.lastCall![1]!.body as string);
+    };
+    expect(await sent("https://media.example.com/a.png")).toMatchObject({
+      prompt: "a cat",
+      aspect_ratio: "9:16",
+      image_url: "https://media.example.com/a.png",
+    });
+    // Local storage has no public address, so fal gets the bytes.
+    expect((await sent("/api/uploads/local/a.png")).image_url).toBe("data:image/png;base64,AQID");
+  });
+});
+
 describe("model inputs", () => {
   it("gives Wan the frames for the length, within its 161", () => {
     expect(wan22.input({ ...input, seconds: 8 })).toMatchObject({ num_frames: 129 });

@@ -1,6 +1,7 @@
-import { eq } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, or } from "drizzle-orm";
 import { z } from "zod";
 import { schema as s } from "../../db";
+import { decodeCursor, pageQuery, toPage } from "../../http/helpers";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { libraryKind } from "../../storage";
 
@@ -99,4 +100,53 @@ export async function finalizeUpload(deps: AppDeps, user: SessionUser, input: Fi
   if (!existing || existing.deletedAt)
     throw new ApiError(409, "CONFLICT", "This file was removed from the library");
   return { asset: publicAsset(deps, existing), created: false };
+}
+
+export const listQuery = z.object({
+  ...pageQuery,
+  kind: z.enum(s.assetKind.enumValues).optional(),
+});
+
+/** GET /api/assets: the viewer's library, newest first. */
+export async function listAssets(deps: AppDeps, user: SessionUser, q: z.infer<typeof listQuery>) {
+  const a = s.assets;
+  const after = decodeCursor(q.cursor, 2);
+  const at = after && new Date(after[0]!);
+  if (at && Number.isNaN(at.getTime())) throw new ApiError(400, "BAD_REQUEST", "Invalid cursor");
+  const rows = await deps.db
+    .select()
+    .from(a)
+    .where(
+      and(
+        eq(a.ownerId, user.id),
+        eq(a.status, "ready"),
+        isNull(a.deletedAt),
+        q.kind && eq(a.kind, q.kind),
+        at
+          ? or(lt(a.createdAt, at), and(eq(a.createdAt, at), lt(a.id, String(after[1]))))
+          : undefined,
+      ),
+    )
+    .orderBy(desc(a.createdAt), desc(a.id))
+    .limit(q.limit + 1);
+  return toPage(
+    rows,
+    q.limit,
+    (r) => [r.createdAt.getTime(), r.id],
+    (page) => page.map((r) => publicAsset(deps, r)),
+  );
+}
+
+const FRAME_MIMES = ["image/png", "image/jpeg", "image/webp"];
+
+/** One of the viewer's own pictures with its bytes, to start a clip from. */
+export async function ownPicture(deps: AppDeps, user: SessionUser, id: string) {
+  const [asset] = await deps.db.select().from(s.assets).where(eq(s.assets.id, id));
+  const mine = asset?.ownerId === user.id && asset.status === "ready" && !asset.deletedAt;
+  if (!mine) throw new ApiError(400, "BAD_REQUEST", "No such picture in your library");
+  if (!asset.mime || !FRAME_MIMES.includes(asset.mime))
+    throw new ApiError(400, "BAD_REQUEST", "Choose a PNG, JPEG or WebP picture");
+  const bytes = await deps.storage.read(asset.storageKey);
+  if (!bytes) throw new ApiError(409, "CONFLICT", "The picture is missing from storage");
+  return { url: deps.storage.publicUrl(asset.storageKey), mime: asset.mime, bytes };
 }

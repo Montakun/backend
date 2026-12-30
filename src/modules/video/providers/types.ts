@@ -7,7 +7,8 @@ export type Quality = "draft" | "final";
 export interface SubmitInput {
   prompt: string;
   negativePrompt?: string;
-  imageUrl?: string;
+  /** First frame. Only for providers with an `imageModel`. */
+  image?: { url: string; mime: string; bytes: Uint8Array };
   seconds: number;
   aspect: Aspect;
   quality?: Quality;
@@ -23,6 +24,8 @@ export interface VideoProvider {
   readonly name: ProviderName;
   /** The exact model, kept with every job. */
   readonly model: string;
+  /** The model that starts from a picture, for providers that have one. */
+  readonly imageModel?: string;
   /** Costs money: needs a price in provider_config, and is never offered outside the budget. */
   readonly paid: boolean;
   /** Length of the clip that is really made (and billed) for a requested length. */

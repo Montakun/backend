@@ -9,6 +9,7 @@ import type { CheckResult, ProviderName, SubmitInput, VideoProvider } from "./ty
 interface FalModel {
   name: ProviderName;
   model: string;
+  imageModel: string;
   /** Length of the clip the model really makes, and bills, for a requested length. */
   clipSeconds: (seconds: number) => number;
   input: (input: SubmitInput) => Record<string, unknown>;
@@ -20,6 +21,7 @@ const WAN_FPS = 16;
 export const wan22: FalModel = {
   name: "fal",
   model: "fal-ai/wan/v2.2-a14b/text-to-video",
+  imageModel: "fal-ai/wan/v2.2-a14b/image-to-video",
   clipSeconds: (seconds) => seconds,
   input: (i) => ({
     prompt: i.prompt,
@@ -41,6 +43,7 @@ const veoSeconds = (seconds: number) => [4, 6, 8].find((s) => s >= seconds) ?? 8
 export const veo31Lite: FalModel = {
   name: "veo",
   model: "fal-ai/veo3.1/lite",
+  imageModel: "fal-ai/veo3.1/lite/image-to-video",
   clipSeconds: veoSeconds,
   input: (i) => ({
     prompt: i.prompt,
@@ -52,6 +55,10 @@ export const veo31Lite: FalModel = {
     generate_audio: false,
   }),
 };
+
+/** fal fetches the picture itself. One that is only on this machine goes along as a data URI. */
+const publicUrl = ({ url, mime, bytes }: NonNullable<SubmitInput["image"]>) =>
+  url.startsWith("https://") ? url : `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`;
 
 const TIMEOUT_MS = 30_000;
 
@@ -81,11 +88,9 @@ export function createFalProvider(
   opts: { webhookBaseUrl?: string; fetcher?: typeof fetch } = {},
 ): VideoProvider {
   const fetcher: typeof fetch = opts.fetcher ?? ((...a) => fetch(...a));
-  const submitPath = opts.webhookBaseUrl
-    ? `${spec.model}?${new URLSearchParams({
-        fal_webhook: `${opts.webhookBaseUrl}/api/webhooks/${spec.name}`,
-      })}`
-    : spec.model;
+  const webhook = opts.webhookBaseUrl
+    ? `?${new URLSearchParams({ fal_webhook: `${opts.webhookBaseUrl}/api/webhooks/${spec.name}` })}`
+    : "";
   // Requests are addressed by <owner>/<app>, without the rest of the model path.
   const app = spec.model.split("/").slice(0, 2).join("/");
 
@@ -106,10 +111,16 @@ export function createFalProvider(
   return {
     name: spec.name,
     model: spec.model,
+    imageModel: spec.imageModel,
     paid: true,
     clipSeconds: spec.clipSeconds,
     async submit(input) {
-      const r = await call<{ request_id?: string }>("POST", submitPath, spec.input(input));
+      const { image } = input;
+      const r = await call<{ request_id?: string }>(
+        "POST",
+        (image ? spec.imageModel : spec.model) + webhook,
+        { ...spec.input(input), ...(image ? { image_url: publicUrl(image) } : {}) },
+      );
       if (!r.request_id) throw new VideoProviderError("PROVIDER_ERROR", "fal: no request_id");
       return { externalId: r.request_id };
     },

@@ -10,7 +10,13 @@ export const generateRoutes = new Hono<AppEnv>()
   .get("/", async (c) => {
     const user = requireUser(c);
     noStore(c);
-    return c.json({ quota: await quotaToday(c.get("deps"), user) });
+    const deps = c.get("deps");
+    const provider = await deps.videoProviders.default().catch(() => null);
+    return c.json({
+      quota: await quotaToday(deps, user),
+      /** Show the first-frame picker only when the current model can use it. */
+      imageToVideo: !!provider?.imageModel,
+    });
   })
   /** POST /api/generate: a new AI clip. 201 with the job, even when the provider refused it. */
   .post("/", async (c) => {

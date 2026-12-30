@@ -41,6 +41,7 @@ export function createMockProvider(opts: MockProviderOptions = {}): VideoProvide
   return {
     name: "mock",
     model: "mock",
+    imageModel: "mock",
     paid: false,
     clipSeconds,
     async submit(input: SubmitInput) {

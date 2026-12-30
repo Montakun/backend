@@ -16,6 +16,8 @@ export interface Storage {
   ): Promise<{ uploadUrl: string; headers: Record<string, string>; expiresIn: number }>;
   /** Stores a file the server itself has (a generated clip). Replaces an existing one. */
   put(key: string, mime: string, bytes: Uint8Array): Promise<void>;
+  /** A stored file, or null when it is not there. */
+  read(key: string): Promise<Uint8Array | null>;
   /** Size of a stored file, or null when it is not there. */
   size(key: string): Promise<number | null>;
   /** Public URL of a stored key. Absolute paths (seed media under /seed) pass through. */
@@ -35,6 +37,7 @@ export function createStorage(env: BackendEnv): Storage {
       presignPut: client.presignPut,
       put: client.put,
       size: client.size,
+      read: client.read,
       publicUrl: (k) => (passThrough(k) ? k : client.publicUrl(k)),
     };
   }
@@ -44,6 +47,7 @@ export function createStorage(env: BackendEnv): Storage {
     presignPut: local.presignPut,
     put: (key, _mime, bytes) => local.write(key, bytes),
     size: local.size,
+    read: local.read,
     publicUrl: (k) => (passThrough(k) ? k : local.publicUrl(k)),
     local,
   };
