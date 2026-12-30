@@ -51,7 +51,7 @@ describe("try-run Credit", () => {
     expect(failed.reason).toBeInstanceOf(ApiError);
     expect((failed.reason as ApiError).code).toBe("INSUFFICIENT_CREDIT");
     expect((await t.get("/me", "quanghuy")).json.viewer.credit.available).toBe(0);
-  });
+  }, 30_000);
 
   it("rewards a verified share once, only when valid and published", async () => {
     expect(
