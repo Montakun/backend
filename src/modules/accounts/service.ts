@@ -6,7 +6,7 @@ import type { PromptLang } from "../../shared/core";
 import { creditBalances, revokePendingForUser } from "../credit";
 import { hideArticlesByAuthor } from "../articles";
 import { author, hideAllByAuthor } from "../prompts";
-import { unreadCount } from "../social";
+import { removeTraces, unreadCount } from "../social";
 import { loadSettings } from "../settings";
 
 type ProfileRow = typeof s.profiles.$inferSelect;
@@ -165,7 +165,10 @@ export async function updateMe(
   }
 }
 
-/** Gap decision 9: soft delete, tickets hidden, pending Credit revoked, ledger kept. */
+/**
+ * Gap decision 9: soft delete, tickets hidden, pending Credit revoked, ledger kept. Skills stay,
+ * because other prompts use them, but without the name.
+ */
 export async function deleteMe(deps: AppDeps, user: SessionUser, confirmHandle: string) {
   if (confirmHandle.toLowerCase() !== user.handle.toLowerCase())
     throw new ApiError(400, "BAD_REQUEST", "Type your handle to confirm");
@@ -175,6 +178,7 @@ export async function deleteMe(deps: AppDeps, user: SessionUser, confirmHandle: 
     await hideAllByAuthor(db, user.id);
     await hideArticlesByAuthor(db, user.id);
     await revokePendingForUser(db, user.id);
+    await removeTraces(db, user.id, deps.now());
   });
 }
 

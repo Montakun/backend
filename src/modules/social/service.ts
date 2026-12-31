@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql, ne, or } from "drizzle-orm";
 import { rowsOf, schema as s, type Db } from "../../db";
 import { decodeCursor, encodeCursor } from "../../http/helpers";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
@@ -100,6 +100,8 @@ export async function listComments(
     .where(
       and(
         eq(s.comments.promptId, promptId),
+        // Accounts deleted before their comments went with them.
+        ne(s.profiles.status, "deleted"),
         eq(s.comments.hidden, false),
         isNull(s.comments.deletedAt),
         c
@@ -172,6 +174,26 @@ export async function deleteComment(deps: AppDeps, viewer: SessionUser, id: stri
     await db.update(s.comments).set({ deletedAt: deps.now() }).where(eq(s.comments.id, id));
     await bumpCounter(db, c.promptId, "commentCount", -1);
   });
+}
+
+/**
+ * Part of deleting an account: nothing of this person is left where others see it. Comments go, and
+ * so do follows both ways and the notifications they caused in other people's lists. Likes stay:
+ * they are only a number.
+ */
+export async function removeTraces(db: Db, userId: string, now: Date) {
+  const gone = await db
+    .update(s.comments)
+    .set({ deletedAt: now })
+    .where(and(eq(s.comments.authorId, userId), isNull(s.comments.deletedAt)))
+    .returning({ promptId: s.comments.promptId });
+  const perPrompt = new Map<string, number>();
+  for (const c of gone) perPrompt.set(c.promptId, (perPrompt.get(c.promptId) ?? 0) + 1);
+  for (const [promptId, n] of perPrompt) await bumpCounter(db, promptId, "commentCount", -n);
+  await db
+    .delete(s.follows)
+    .where(or(eq(s.follows.followerId, userId), eq(s.follows.followeeId, userId)));
+  await db.delete(s.notifications).where(eq(s.notifications.actorId, userId));
 }
 
 // ---------- follows ----------
@@ -355,7 +377,10 @@ export async function listNotifications(
   const promptIds = [...new Set(slice.map((r) => r.promptId).filter((x): x is string => !!x))];
   const [actors, prompts] = await Promise.all([
     actorIds.length
-      ? deps.db.select().from(s.profiles).where(inArray(s.profiles.id, actorIds))
+      ? deps.db
+          .select()
+          .from(s.profiles)
+          .where(and(inArray(s.profiles.id, actorIds), ne(s.profiles.status, "deleted")))
       : Promise.resolve([]),
     promptIds.length
       ? deps.db
