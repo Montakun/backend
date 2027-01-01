@@ -162,7 +162,7 @@ Chưa có lần nào thì API không trả `lastTried`; không lấy ngày đăn
 - `POST /api/generate` `{ prompt, duration, aspect }` (3–500 ký tự, 5 hoặc 8 giây, `9:16` hoặc `16:9`) tạo job rồi gửi cho provider mặc định. Trả 201 kèm job; provider từ chối thì job là `failed`. Không có provider nào dùng được thì 503 `PROVIDER_UNAVAILABLE` và không tạo job.
 - `GET /api/jobs/:id` (chỉ chủ job) vừa trả trạng thái vừa hỏi provider, tối đa 3 giây một lần cho mỗi job dù bao nhiêu tab đang poll. Khi xong, backend chép clip vào kho file (`u/<người dùng>/<asset>.mp4`) và thêm vào `assets`.
 - Trạng thái: `queued → running → done | failed | canceled`. Lỗi trả về trong `error.code`: `PROMPT_BLOCKED`, `PROVIDER_UNAVAILABLE`, `PROVIDER_ERROR` hoặc `TIMEOUT`. Provider tạm không trả lời thì job vẫn `running` và lần poll sau hỏi lại.
-- Mock: chạy 8–15 giây, prompt có `#fail` thì lỗi, clip mẫu nằm trong `samples/`.
+- Mock chỉ dùng khi chạy local và trong bản demo Docker. Server thật mà vẫn để `mock` thì `POST /api/generate` trả 503 `PROVIDER_UNAVAILABLE`, để clip mẫu không lọt vào kho thật. Mock chạy 8–15 giây, prompt có `#fail` thì lỗi, clip mẫu nằm trong `samples/`.
 
 ## Chống lạm dụng và kiểm duyệt
 
