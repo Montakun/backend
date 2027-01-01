@@ -1,4 +1,6 @@
-/** Shared contract for every video provider (CLAUDE.md, SRS "13. API & Tích hợp"). */
+import type { ProviderErrorCode } from "./errors";
+
+/** Shared contract for every video provider (SRS "13. API & Tích hợp", MON-17). */
 export type Aspect = "16:9" | "9:16";
 export type Quality = "draft" | "final";
 
@@ -14,13 +16,15 @@ export interface SubmitInput {
 
 export type CheckResult =
   | { status: "running"; progress?: number }
-  | { status: "done"; videoUrl: string }
-  | { status: "failed"; error: string };
+  | { status: "done"; url: string }
+  | { status: "failed"; error: ProviderErrorCode };
 
 export interface VideoProvider {
   readonly name: ProviderName;
-  submit(input: SubmitInput): Promise<{ providerJobId: string }>;
-  check(providerJobId: string): Promise<CheckResult>;
+  submit(input: SubmitInput): Promise<{ externalId: string }>;
+  check(externalId: string): Promise<CheckResult>;
+  /** Only for providers that can stop a job. */
+  cancel?(externalId: string): Promise<void>;
 }
 
 export const PROVIDER_NAMES = ["mock", "fal", "veo", "grok", "colabWan"] as const;
