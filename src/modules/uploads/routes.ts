@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { schema as s, type Db } from "../../db";
@@ -8,6 +8,7 @@ import { limitRequest } from "../../http/limits";
 import { ApiError, type AppEnv, type Ctx } from "../../http/types";
 import {
   checkUploadFor,
+  LIBRARY_BYTES_PER_DAY,
   objectKey,
   readAtMost,
   sniffMatches,
@@ -23,13 +24,18 @@ const keyFromPath = (c: Ctx) => {
   }
 };
 
-/** Type of a finished file: uploaded through a signed URL, or a smaller copy of a picture. */
+/** Type of a finished file: uploaded through a signed URL, a saved clip, or a smaller picture. */
 async function storedMime(db: Db, key: string): Promise<string | null> {
   const [upload] = await db
     .select({ mime: s.uploads.mime })
     .from(s.uploads)
     .where(and(eq(s.uploads.key, key), eq(s.uploads.status, "uploaded")));
   if (upload) return upload.mime;
+  const [asset] = await db
+    .select({ mime: s.assets.mime })
+    .from(s.assets)
+    .where(and(eq(s.assets.storageKey, key), eq(s.assets.status, "ready")));
+  if (asset) return asset.mime;
   const [copy] = await db
     .select({ id: s.promptMedia.id })
     .from(s.promptMedia)
@@ -38,6 +44,34 @@ async function storedMime(db: Db, key: string): Promise<string | null> {
     )
     .limit(1);
   return copy ? "image/webp" : null;
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * Refuses a library file that takes the person over LIBRARY_BYTES_PER_DAY. Counts every link we
+ * signed, used or not, because each of them can still be used. Run it in the transaction that stores
+ * the upload: the lock makes requests sent together wait for each other.
+ */
+async function checkLibraryVolume(tx: Db, ownerId: string, size: number, now: Date) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`library:${ownerId}`}))`);
+  const u = s.uploads;
+  const [sent] = await tx
+    .select({ bytes: sql`coalesce(sum(${u.size}), 0)`.mapWith(Number) })
+    .from(u)
+    .where(
+      and(
+        eq(u.ownerId, ownerId),
+        eq(u.purpose, "library"),
+        gt(u.createdAt, new Date(now.getTime() - DAY_MS)),
+      ),
+    );
+  if (sent!.bytes + size > LIBRARY_BYTES_PER_DAY)
+    throw new ApiError(429, "RATE_LIMITED", "Too much uploaded to the library in one day", {
+      reason: "library_daily_volume",
+      maxBytes: LIBRARY_BYTES_PER_DAY,
+      leftBytes: Math.max(0, LIBRARY_BYTES_PER_DAY - sent!.bytes),
+    });
 }
 
 function localStorage(c: Ctx) {
@@ -74,14 +108,19 @@ export const uploadRoutes = new Hono<AppEnv>()
     }
     await limitRequest(c, "upload", user);
     const key = objectKey(user.id, randomUUID(), input.fileName, input.mime);
-    await deps.db.insert(s.uploads).values({
-      key,
-      ownerId: user.id,
-      purpose: input.purpose,
-      mime: input.mime,
-      size: input.size,
-      fileName: input.fileName,
-      createdAt: deps.now(),
+    await deps.db.transaction(async (tx) => {
+      const db = tx as unknown as Db;
+      if (input.purpose === "library")
+        await checkLibraryVolume(db, user.id, input.size, deps.now());
+      await db.insert(s.uploads).values({
+        key,
+        ownerId: user.id,
+        purpose: input.purpose,
+        mime: input.mime,
+        size: input.size,
+        fileName: input.fileName,
+        createdAt: deps.now(),
+      });
     });
     const signed = await deps.storage.presignPut(key, input.mime, input.size);
     return c.json({

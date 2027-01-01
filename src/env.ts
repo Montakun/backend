@@ -55,7 +55,10 @@ const schema = z
     SUPABASE_SERVICE_ROLE_KEY: optionalString,
     /** HS256 secret of the Supabase project; without it the backend uses the project JWKS. */
     SUPABASE_JWT_SECRET: optionalString,
-    VIDEO_PROVIDER: z.string().default("mock"),
+    /** Video provider of new jobs when provider_config has no enabled default row. */
+    DEFAULT_PROVIDER: z.enum(["mock", "fal", "veo", "grok", "colabWan"]).default("mock"),
+    /** fal.ai key for the paid video providers (fal = Wan 2.2, veo = Veo 3.1 Lite). */
+    FAL_KEY: optionalString,
     /** System AI for "Try it" images and prompt verification: mock (default) | cloudflare. */
     AI_PROVIDER: z.enum(["mock", "cloudflare"]).default("mock"),
     /** Cloudflare Workers AI: account id + API token with "Workers AI: Read" (+ Edit). */

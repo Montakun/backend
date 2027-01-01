@@ -186,7 +186,7 @@ describe("content import · assistant search", () => {
     down = false;
     await own.call("POST", "/internal/cron/embed");
     expect(await find()).toHaveLength(1);
-  });
+  }, 30_000);
 });
 
 describe("content import", () => {

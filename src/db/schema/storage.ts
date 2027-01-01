@@ -6,6 +6,7 @@ export const uploadPurpose = pgEnum("upload_purpose", [
   "avatar",
   "cover",
   "skill-file",
+  "library",
 ]);
 export const uploadStatus = pgEnum("upload_status", ["pending", "uploaded"]);
 
