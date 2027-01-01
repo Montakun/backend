@@ -1,4 +1,17 @@
-import { and, asc, desc, eq, gte, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { z } from "zod";
 import { rowsOf, schema as s, type Db } from "../../db";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
@@ -97,10 +110,20 @@ function searchCond(q: string): SQL | undefined {
   );
 }
 
-const weekScore = (since: Date) =>
-  sql<string>`coalesce((select round(sum(l.weight)::numeric, 4) from likes l
-    where l.prompt_id = ${s.prompts.id} and l.weight is not null
-      and l.created_at >= ${since.toISOString()}::timestamptz), 0)::text`;
+/**
+ * This week's likes per prompt, added up once for all of them. Asking prompt by prompt read the
+ * whole table of likes for each: over a second on the home page with 1,600 prompts.
+ */
+const weekLikes = (db: Db, since: Date) =>
+  db
+    .select({
+      promptId: s.likes.promptId,
+      score: sql<string>`round(sum(${s.likes.weight})::numeric, 4)`.as("score"),
+    })
+    .from(s.likes)
+    .where(and(isNotNull(s.likes.weight), gte(s.likes.createdAt, since)))
+    .groupBy(s.likes.promptId)
+    .as("week");
 
 /** Public prompts matching the feed filters (kind, language, model, search box). */
 export function filterConds(q: FeedQuery): SQL[] {
@@ -131,42 +154,61 @@ export async function feed(deps: AppDeps, viewer: SessionUser | null, q: FeedQue
       sql`${s.prompts.authorId} in (select followee_id from follows where follower_id = ${viewer.id})`,
     );
   }
-  const score = weekScore(vnWeekStart(deps.now()));
   const ts = sql<string>`${s.prompts.publishedAt}::text`;
-  if (q.tab === "top-week") {
-    const c = decodeCursor(q.cursor, 3);
-    if (c)
-      conds.push(
-        sql`(${score}::numeric, ${s.prompts.publishedAt}, ${s.prompts.id}) < (${String(c[0])}::numeric, ${String(c[1])}::timestamptz, ${String(c[2])}::uuid)`,
-      );
-  } else {
-    const c = decodeCursor(q.cursor, 2);
-    if (c)
-      conds.push(
-        sql`(${s.prompts.publishedAt}, ${s.prompts.id}) < (${String(c[0])}::timestamptz, ${String(c[1])}::uuid)`,
-      );
-  }
+  if (q.tab === "top-week") return topOfWeek(deps, viewer, q, conds);
+  const c = decodeCursor(q.cursor, 2);
+  if (c)
+    conds.push(
+      sql`(${s.prompts.publishedAt}, ${s.prompts.id}) < (${String(c[0])}::timestamptz, ${String(c[1])}::uuid)`,
+    );
   const rows = await db
-    .select({ ...cardColumns, cTs: ts, score })
+    .select({ ...cardColumns, cTs: ts })
     .from(s.prompts)
     .innerJoin(s.profiles, eq(s.profiles.id, s.prompts.authorId))
     .where(and(...conds))
-    .orderBy(
-      ...(q.tab === "top-week" ? [sql`${score}::numeric desc`] : []),
-      desc(s.prompts.publishedAt),
-      desc(s.prompts.id),
-    )
+    .orderBy(desc(s.prompts.publishedAt), desc(s.prompts.id))
     .limit(q.limit + 1);
-  const more = rows.length > q.limit;
   const page = rows.slice(0, q.limit);
   const last = page[page.length - 1];
-  const items = (await buildCards(db, deps.storage, page as CardRow[], viewer?.id)).map(publicCard);
   return {
-    items,
+    items: (await buildCards(db, deps.storage, page as CardRow[], viewer?.id)).map(publicCard),
+    nextCursor: rows.length > q.limit && last ? encodeCursor([last.cTs, last.id]) : null,
+  };
+}
+
+/** Most valid likes since Monday first; prompts without any follow, newest first. */
+async function topOfWeek(
+  { db, now, storage }: AppDeps,
+  viewer: SessionUser | null,
+  q: FeedQuery,
+  conds: SQL[],
+) {
+  const week = weekLikes(db, vnWeekStart(now()));
+  const score = sql`coalesce(${week.score}, 0)`;
+  const c = decodeCursor(q.cursor, 3);
+  if (c)
+    conds.push(
+      sql`(${score}, ${s.prompts.publishedAt}, ${s.prompts.id}) < (${String(c[0])}::numeric, ${String(c[1])}::timestamptz, ${String(c[2])}::uuid)`,
+    );
+  const rows = await db
+    .select({
+      ...cardColumns,
+      cTs: sql<string>`${s.prompts.publishedAt}::text`,
+      // Not named "score": ORDER BY would then sort the text.
+      scoreText: sql<string>`${score}::text`.as("score_text"),
+    })
+    .from(s.prompts)
+    .innerJoin(s.profiles, eq(s.profiles.id, s.prompts.authorId))
+    .leftJoin(week, eq(week.promptId, s.prompts.id))
+    .where(and(...conds))
+    .orderBy(desc(score), desc(s.prompts.publishedAt), desc(s.prompts.id))
+    .limit(q.limit + 1);
+  const page = rows.slice(0, q.limit);
+  const last = page[page.length - 1];
+  return {
+    items: (await buildCards(db, storage, page as CardRow[], viewer?.id)).map(publicCard),
     nextCursor:
-      more && last
-        ? encodeCursor(q.tab === "top-week" ? [last.score, last.cTs, last.id] : [last.cTs, last.id])
-        : null,
+      rows.length > q.limit && last ? encodeCursor([last.scoreText, last.cTs, last.id]) : null,
   };
 }
 
