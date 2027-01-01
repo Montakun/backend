@@ -14,6 +14,7 @@ export {
   AiQuotaError,
   cloudflareEmbedder,
   cloudflareRunner,
+  cloudflareTranslator,
   createSystemAi,
   mockEmbedder,
   llmVerifier,

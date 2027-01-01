@@ -39,6 +39,7 @@ import {
   skillPromptsWhere,
   skillsQuery,
 } from "./skills";
+import { translatePrompt } from "./translate";
 import type { Db } from "../../db";
 
 export const promptRoutes = new Hono<AppEnv>()
@@ -83,6 +84,10 @@ export const promptRoutes = new Hono<AppEnv>()
     const user = requireUser(c);
     await deletePrompt(c.get("deps"), user, uuidParam(c));
     return c.body(null, 204);
+  })
+  .post("/:id/translation", async (c) => {
+    noStore(c);
+    return c.json(await translatePrompt(c, uuidParam(c)));
   })
   /** POST /api/prompts/:id/copy: counts a copy; anonymous allowed. */
   .post("/:id/copy", async (c) => {
