@@ -11,6 +11,7 @@ import { downloadClip } from "./clip";
 import { quotaLimits, returnQuota, takeQuota } from "./quota";
 import {
   estimateUsd,
+  mayHaveArrived,
   promptHash,
   toVideoProviderError,
   VideoProviderError,
@@ -72,7 +73,7 @@ const inTransaction = <T>(deps: AppDeps, run: (tx: Db) => Promise<T>) =>
 
 /**
  * Ends a job without a clip. The person gets the clip back in today's quota. `charged`: the
- * provider did make a clip, so we pay for it although nobody can use it.
+ * provider made a clip, or may be making one, so we pay for it although nobody can use it.
  */
 async function fail(
   deps: AppDeps,
@@ -226,8 +227,11 @@ export async function startJob(
       quality: QUALITY,
     }));
   } catch (err) {
-    const { code, message } = toVideoProviderError(err);
-    return publicJob(deps, await fail(deps, job, code, message));
+    const refusal = toVideoProviderError(err);
+    const { code, message } = refusal;
+    // Without an answer the provider may still make the clip and bill it. We have no id to ask with,
+    // so the budget counts it: too much is safer than too little.
+    return publicJob(deps, await fail(deps, job, code, message, mayHaveArrived(refusal)));
   }
   const running = await move(deps.db, job, "running", {
     providerJobId: externalId,
