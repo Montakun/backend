@@ -28,7 +28,7 @@ export const accountRoutes = new Hono<AppEnv>()
       z.object({
         handle: z
           .string()
-          .regex(/^[a-z0-9_]{3,24}$/i, "3–24 letters, digits or _")
+          .regex(/^[a-z0-9_]{3,30}$/i, "3–30 letters, digits or _")
           .optional(),
         displayName: z.string().trim().min(1).max(60).optional(),
         bio: z.string().trim().max(500).optional(),
@@ -39,6 +39,8 @@ export const accountRoutes = new Hono<AppEnv>()
         avatarUrl: url.nullable().optional(),
         coverUrl: url.nullable().optional(),
         locale: promptLangSchema.optional(),
+        /** Tell me when Montakun Video opens. */
+        videoNews: z.boolean().optional(),
       }),
     );
     return c.json({ viewer: await updateMe(c.get("deps"), user, patch) });
@@ -79,6 +81,7 @@ export const devRoutes = new Hono<AppEnv>()
         role: p.role,
         status: p.status,
         locale: p.locale,
+        videoNews: p.videoNewsAt !== null,
       }),
     });
   })

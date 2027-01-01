@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql, ne, or } from "drizzle-orm";
 import { rowsOf, schema as s, type Db } from "../../db";
 import { decodeCursor, encodeCursor } from "../../http/helpers";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
@@ -38,13 +38,21 @@ export async function toggleLike(
       if (removed[0]!.weight) await addValidLikeScore(db, promptId, -removed[0]!.weight);
       return { liked: false, likeCount: await bumpCounter(db, promptId, "likeCount", -1) };
     }
-    await db.insert(s.likes).values({
-      userId: viewer.id,
-      promptId,
-      dwellMs: Math.round(dwellMs),
-      createdAt: deps.now(),
-    });
-    return { liked: true, likeCount: await bumpCounter(db, promptId, "likeCount", 1) };
+    const added = await db
+      .insert(s.likes)
+      .values({
+        userId: viewer.id,
+        promptId,
+        dwellMs: Math.round(dwellMs),
+        createdAt: deps.now(),
+      })
+      .onConflictDoNothing()
+      .returning({ id: s.likes.promptId });
+    return {
+      liked: true,
+      // 0: a double click, and its twin has counted it already.
+      likeCount: await bumpCounter(db, promptId, "likeCount", added.length),
+    };
   });
 }
 
@@ -60,8 +68,12 @@ export async function toggleSave(deps: AppDeps, viewer: SessionUser, promptId: s
       await bumpCounter(db, promptId, "saveCount", -1);
       return { saved: false };
     }
-    await db.insert(s.saves).values({ userId: viewer.id, promptId, createdAt: deps.now() });
-    await bumpCounter(db, promptId, "saveCount", 1);
+    const added = await db
+      .insert(s.saves)
+      .values({ userId: viewer.id, promptId, createdAt: deps.now() })
+      .onConflictDoNothing()
+      .returning({ id: s.saves.promptId });
+    if (added.length) await bumpCounter(db, promptId, "saveCount", 1);
     return { saved: true };
   });
 }
@@ -100,6 +112,8 @@ export async function listComments(
     .where(
       and(
         eq(s.comments.promptId, promptId),
+        // Accounts deleted before their comments went with them.
+        ne(s.profiles.status, "deleted"),
         eq(s.comments.hidden, false),
         isNull(s.comments.deletedAt),
         c
@@ -170,8 +184,31 @@ export async function deleteComment(deps: AppDeps, viewer: SessionUser, id: stri
     throw new ApiError(403, "FORBIDDEN", "Only the author or an admin can delete this comment");
   await tx(deps)(async (db) => {
     await db.update(s.comments).set({ deletedAt: deps.now() }).where(eq(s.comments.id, id));
-    await bumpCounter(db, c.promptId, "commentCount", -1);
+    // A hidden comment is not counted any more.
+    if (!c.hidden) await bumpCounter(db, c.promptId, "commentCount", -1);
   });
+}
+
+/**
+ * Part of deleting an account: nothing of this person is left where others see it. Comments go, and
+ * so do follows both ways and the notifications they caused in other people's lists. Likes stay:
+ * they are only a number.
+ */
+export async function removeTraces(db: Db, userId: string, now: Date) {
+  const gone = await db
+    .update(s.comments)
+    .set({ deletedAt: now })
+    .where(and(eq(s.comments.authorId, userId), isNull(s.comments.deletedAt)))
+    .returning({ promptId: s.comments.promptId, hidden: s.comments.hidden });
+  const perPrompt = new Map<string, number>();
+  // Hidden ones are not in the count any more.
+  for (const c of gone)
+    if (!c.hidden) perPrompt.set(c.promptId, (perPrompt.get(c.promptId) ?? 0) + 1);
+  for (const [promptId, n] of perPrompt) await bumpCounter(db, promptId, "commentCount", -n);
+  await db
+    .delete(s.follows)
+    .where(or(eq(s.follows.followerId, userId), eq(s.follows.followeeId, userId)));
+  await db.delete(s.notifications).where(eq(s.notifications.actorId, userId));
 }
 
 // ---------- follows ----------
@@ -201,9 +238,12 @@ export async function toggleFollow(deps: AppDeps, viewer: SessionUser, handle: s
       .where(and(eq(s.follows.followerId, viewer.id), eq(s.follows.followeeId, target.id)))
       .returning({ id: s.follows.followeeId });
     if (removed.length) return false;
-    await db
+    const added = await db
       .insert(s.follows)
-      .values({ followerId: viewer.id, followeeId: target.id, createdAt: deps.now() });
+      .values({ followerId: viewer.id, followeeId: target.id, createdAt: deps.now() })
+      .onConflictDoNothing()
+      .returning({ id: s.follows.followeeId });
+    if (!added.length) return true;
     await notify(db, { userId: target.id, type: "follow", actorId: viewer.id, at: deps.now() });
     return true;
   });
@@ -355,7 +395,10 @@ export async function listNotifications(
   const promptIds = [...new Set(slice.map((r) => r.promptId).filter((x): x is string => !!x))];
   const [actors, prompts] = await Promise.all([
     actorIds.length
-      ? deps.db.select().from(s.profiles).where(inArray(s.profiles.id, actorIds))
+      ? deps.db
+          .select()
+          .from(s.profiles)
+          .where(and(inArray(s.profiles.id, actorIds), ne(s.profiles.status, "deleted")))
       : Promise.resolve([]),
     promptIds.length
       ? deps.db
