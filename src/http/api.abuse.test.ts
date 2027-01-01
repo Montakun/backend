@@ -20,6 +20,8 @@ describe("edge lock", () => {
     expect(await status("/prompts", site())).toBe(200);
     expect(await status("/health")).toBe(200);
     expect((await t.call("POST", "/internal/cron/score-likes")).status).toBe(200);
+    // Open, but the message must be signed (or, as here, the provider must send webhooks at all).
+    expect((await t.call("POST", "/webhooks/mock")).status).toBe(404);
   }, 60_000);
 
   it("limits one address, whatever it claims in other headers, and leaves the rest alone", async () => {
