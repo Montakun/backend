@@ -28,7 +28,7 @@ export const accountRoutes = new Hono<AppEnv>()
       z.object({
         handle: z
           .string()
-          .regex(/^[a-z0-9_]{3,24}$/i, "3–24 letters, digits or _")
+          .regex(/^[a-z0-9_]{3,30}$/i, "3–30 letters, digits or _")
           .optional(),
         displayName: z.string().trim().min(1).max(60).optional(),
         bio: z.string().trim().max(500).optional(),
