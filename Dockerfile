@@ -53,6 +53,8 @@ COPY --chown=node:node supabase/migrations ./supabase/migrations
 # NSFW image classifier (CLIP ViT-B/16, ONNX int8), used at publish time (MEDIA_SCAN).
 # Blog posts by the team, published at start when DB_MIGRATE=1 (src/db/team-posts.ts).
 COPY --chown=node:node content ./content
+# Clips of the mock video provider (src/modules/video/samples.ts).
+COPY --chown=node:node samples ./samples
 COPY --chown=node:node models ./models
 RUN mkdir -p /data/uploads && chown -R node:node /data
 USER node

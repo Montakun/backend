@@ -42,7 +42,7 @@ services:
       # this file or in your shell for anything shared: SESSION_SECRET=... docker compose up
       SESSION_SECRET: ${SESSION_SECRET:-local-demo-session-secret-change-me-0123456789} # gitleaks:allow
       CRON_SECRET: ${CRON_SECRET:-local-demo-cron-secret-change-me} # gitleaks:allow
-      VIDEO_PROVIDER: mock
+      DEFAULT_PROVIDER: mock
     volumes:
       - uploads:/data/uploads
     ports:
