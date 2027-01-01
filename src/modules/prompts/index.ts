@@ -1,6 +1,7 @@
 // Public surface of the prompts module. Other modules and the HTTP layer import only from here.
 export { fillNeeds } from "./needs";
 export { promptRoutes, skillRoutes } from "./routes";
+export { promptAddresses, skillAddresses, SITEMAP_MAX } from "./sitemap";
 export {
   buildCards,
   cardColumns,
