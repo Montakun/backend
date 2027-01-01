@@ -1,4 +1,11 @@
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import {
+  GetObjectCommand,
+  HeadObjectCommand,
+  NoSuchKey,
+  NotFound,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 export interface R2Config {
@@ -36,6 +43,24 @@ export function createR2(cfg: R2Config) {
       await s3.send(
         new PutObjectCommand({ Bucket: cfg.bucket, Key: key, ContentType: mime, Body: bytes }),
       );
+    },
+    async read(key: string): Promise<Uint8Array | null> {
+      try {
+        const file = await s3.send(new GetObjectCommand({ Bucket: cfg.bucket, Key: key }));
+        return (await file.Body?.transformToByteArray()) ?? null;
+      } catch (err) {
+        if (err instanceof NoSuchKey) return null;
+        throw err;
+      }
+    },
+    async size(key: string): Promise<number | null> {
+      try {
+        const head = await s3.send(new HeadObjectCommand({ Bucket: cfg.bucket, Key: key }));
+        return head.ContentLength ?? null;
+      } catch (err) {
+        if (err instanceof NotFound) return null;
+        throw err;
+      }
     },
     publicUrl: (key: string) => `${cfg.publicBaseUrl.replace(/\/$/, "")}/${key}`,
   };

@@ -11,8 +11,8 @@ import type { BackendEnv } from "../env";
 export const EDGE_SECRET_HEADER = "x-montakun-edge";
 export const CLIENT_IP_HEADER = "x-montakun-client-ip";
 
-/** Reached without the website: the uptime monitor, and jobs that carry their own token. */
-const OPEN_PATHS = /^\/api\/(health$|internal\/)/;
+/** Reached without the website: the uptime monitor, jobs with their own token, signed webhooks. */
+const OPEN_PATHS = /^\/api\/(health$|internal\/|webhooks\/)/;
 
 export function fromEdge(c: Context, env: BackendEnv): boolean {
   const got = c.req.header(EDGE_SECRET_HEADER);

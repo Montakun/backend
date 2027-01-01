@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { OBJECT_KEY_RE } from "./limits";
 
@@ -49,6 +49,13 @@ export function createLocalStorage(dir: string, secret: string, now: () => numbe
     async read(key: string): Promise<Uint8Array | null> {
       try {
         return await readFile(pathOf(key));
+      } catch {
+        return null;
+      }
+    },
+    async size(key: string): Promise<number | null> {
+      try {
+        return (await stat(pathOf(key))).size;
       } catch {
         return null;
       }

@@ -10,7 +10,8 @@ import {
   tryRunSupport,
 } from "../modules/tryrun";
 import type { AppDeps } from "./types";
-import { createMockProvider } from "../modules/video";
+import { createMockProvider, VideoProviderError } from "../modules/video";
+import { sniffMatches } from "../storage";
 import { createTestApi, type TestApi } from "../test/api";
 
 /** "Try it" on the system model (backlog item 1) and LLM verification (item 3). */
@@ -44,7 +45,7 @@ beforeAll(async () => {
       CF_IMAGE_MODEL: "x",
       CF_LLM_MODEL: "x",
     }),
-    video: createMockProvider({ durationMs: 0 }),
+    videoFactories: { mock: () => createMockProvider({ durationMs: 0 }) },
   });
 }, 60_000);
 
@@ -82,18 +83,80 @@ describe("try-run", () => {
     const polled = await t.get(`/try-runs/${r.json.id}`, "khanhvy");
     expect(polled.json.status).toBe("done");
     expect(polled.json.resultUrl).toMatch(/\.mp4$/);
+    const clip = await t.app.request(polled.json.resultUrl);
+    expect(clip.status).toBe(200);
+    expect(clip.headers.get("content-type")).toBe("video/mp4");
+    expect(sniffMatches("video/mp4", new Uint8Array(await clip.arrayBuffer()))).toBe(true);
+    expect((await t.get("/samples/package.json")).status).toBe(404);
     expect((await t.get(`/try-runs/${r.json.id}`, "lananh")).status).toBe(404);
+  });
+
+  it("fails and refunds a video run the provider could not finish", async () => {
+    const p = await promptOf("video");
+    await t.db
+      .update(s.prompts)
+      .set({ promptText: `${p.promptText} #fail` })
+      .where(eq(s.prompts.id, p.id));
+    await grant("khanhvy", 1);
+    const before = await balance("khanhvy");
+    const r = await t.call("POST", `/prompts/${p.id}/try-run`, { as: "khanhvy" });
+    expect(await balance("khanhvy")).toBe(before - 1);
+    const polled = await t.get(`/try-runs/${r.json.id}`, "khanhvy");
+    expect(polled.json).toMatchObject({ status: "failed", error: "GENERATION_FAILED" });
+    expect(await balance("khanhvy")).toBe(before);
+    await t.db.update(s.prompts).set({ promptText: p.promptText }).where(eq(s.prompts.id, p.id));
+  });
+
+  it("takes no Credit for a video when no provider is available", async () => {
+    const p = await promptOf("video");
+    await grant("khanhvy", 1);
+    const before = await balance("khanhvy");
+    const mock = eq(s.providerConfig.name, "mock");
+    await t.db.update(s.providerConfig).set({ enabled: false }).where(mock);
+    const r = await t.call("POST", `/prompts/${p.id}/try-run`, { as: "khanhvy" });
+    await t.db.update(s.providerConfig).set({ enabled: true }).where(mock);
+    expect(r.status).toBe(503);
+    expect(r.json.error.code).toBe("TRY_RUN_UNAVAILABLE");
+    expect(await balance("khanhvy")).toBe(before);
   });
 });
 
 describe("try-run support", () => {
-  const deps = (deployed: boolean, image: string, video: string) =>
-    ({ env: { deployed }, ai: { image: { provider: image } }, video: { name: video } }) as AppDeps;
+  const deps = (deployed: boolean, image: string, video: string, paid = false) =>
+    ({
+      env: { deployed },
+      ai: { image: { provider: image } },
+      videoProviders: { default: async () => ({ name: video, paid }) },
+    }) as unknown as AppDeps;
 
-  it("never sells a mock result on a deployed server", () => {
-    expect(tryRunSupport(deps(true, "mock", "mock"))).toEqual({ image: false, video: false });
-    expect(tryRunSupport(deps(true, "cloudflare", "mock"))).toEqual({ image: true, video: false });
-    expect(tryRunSupport(deps(false, "mock", "mock"))).toEqual({ image: true, video: true });
+  it("never sells a mock result on a deployed server", async () => {
+    const support = (...a: Parameters<typeof deps>) => tryRunSupport(deps(...a));
+    expect(await support(true, "mock", "mock")).toEqual({ image: false, video: false });
+    expect(await support(true, "cloudflare", "mock")).toEqual({ image: true, video: false });
+    expect(await support(true, "cloudflare", "colabWan")).toEqual({ image: true, video: true });
+    expect(await support(false, "mock", "mock")).toEqual({ image: true, video: true });
+  });
+
+  it("never spends the video budget on a 1 Credit try", async () => {
+    for (const deployed of [true, false])
+      expect(await tryRunSupport(deps(deployed, "cloudflare", "fal", true))).toEqual({
+        image: true,
+        video: false,
+      });
+  });
+
+  it("offers no video when the provider is unavailable, but does not hide other errors", async () => {
+    const failing = (err: Error) => ({
+      ...deps(false, "mock", "mock"),
+      videoProviders: {
+        default: () => Promise.reject(err),
+      } as unknown as AppDeps["videoProviders"],
+    });
+    expect(await tryRunSupport(failing(new VideoProviderError("PROVIDER_UNAVAILABLE")))).toEqual({
+      image: true,
+      video: false,
+    });
+    await expect(tryRunSupport(failing(new Error("db down")))).rejects.toThrow("db down");
   });
 
   it("tells the client which kinds can be tried", async () => {

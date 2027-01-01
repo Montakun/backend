@@ -35,7 +35,15 @@ import {
   tryRunRoutes,
   type SystemAi,
 } from "../modules/tryrun";
-import { getVideoProvider, type VideoProvider } from "../modules/video";
+import {
+  createVideoProviders,
+  providerFactories,
+  generateRoutes,
+  jobRoutes,
+  sampleRoutes,
+  webhookRoutes,
+  type ProviderFactories,
+} from "../modules/video";
 import {
   commentRoutes,
   leaderboardRoutes,
@@ -44,6 +52,7 @@ import {
   userRoutes,
 } from "../modules/social";
 import { promptTrialRoutes } from "../modules/trials";
+import { assetRoutes } from "../modules/assets";
 import { uploadRoutes } from "../modules/uploads";
 import { createStorage, type Storage } from "../storage";
 import { blockedAtEdge, edgeClientIp, ipBucket } from "./edge";
@@ -193,7 +202,7 @@ export interface ApiOptions {
   moderator?: ContentModerator;
   imageCheck?: (bytes: Uint8Array) => Promise<string[]>;
   ai?: SystemAi;
-  video?: VideoProvider;
+  videoFactories?: ProviderFactories;
   mailer?: AdminMailer;
 }
 
@@ -225,7 +234,11 @@ export function createApi(options: ApiOptions = {}) {
         moderator: options.moderator ?? keywordModerator(mediaScanners(env, storage)),
         imageCheck: options.imageCheck ?? imageChecker(env),
         ai: options.ai ?? createSystemAi(env),
-        video: options.video ?? getVideoProvider(env.VIDEO_PROVIDER),
+        videoProviders: createVideoProviders({
+          db: database.db,
+          defaultProvider: env.DEFAULT_PROVIDER,
+          factories: options.videoFactories ?? providerFactories(env),
+        }),
         mailer: options.mailer ?? adminMailer(env),
       };
     })());
@@ -366,6 +379,11 @@ export function createApi(options: ApiOptions = {}) {
     .route("/notifications", notificationRoutes)
     .route("/credit", creditRoutes)
     .route("/uploads", uploadRoutes)
+    .route("/assets", assetRoutes)
+    .route("/samples", sampleRoutes)
+    .route("/generate", generateRoutes)
+    .route("/jobs", jobRoutes)
+    .route("/webhooks", webhookRoutes)
     .route("/articles", articleRoutes)
     .route("/admin/articles", adminArticleRoutes)
     .route("/feedback", feedbackRoutes)

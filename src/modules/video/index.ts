@@ -1,3 +1,5 @@
-// Montakun Video (Sprint 7+): generation jobs, quota, budget, prompt cache.
-// Today it only holds the provider adapters; services and routes land with the editor.
+// Montakun Video: provider adapters, generation jobs, and what limits them (quota, cache, budget).
 export * from "./providers";
+export { canMove } from "./jobs";
+export { generateRoutes, jobRoutes, webhookRoutes } from "./routes";
+export { sampleRoutes } from "./samples";
