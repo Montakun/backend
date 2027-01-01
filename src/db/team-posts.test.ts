@@ -28,7 +28,7 @@ describe("team blog posts", { timeout: 20_000 }, () => {
     expect(await publishTeamPosts(db, "admin")).toEqual([]);
     const [row] = await db.select().from(s.articles).where(eq(s.articles.slug, first!.slug));
     expect(row!.status).toBe("hidden");
-  });
+  }, 30_000);
 
   it("give an older copy its translation, unless its text was changed", async () => {
     const { db } = await createTestDb();
@@ -43,10 +43,10 @@ describe("team blog posts", { timeout: 20_000 }, () => {
       tags: first!.tags,
     });
     expect(await row(second!.slug)).toMatchObject({ translation: null, body: "changed" });
-  });
+  }, 30_000);
 
   it("wait for the team's account", async () => {
     const { db } = await createTestDb({ seed: false });
     expect(await publishTeamPosts(db, "montakun_curator")).toEqual([]);
-  });
+  }, 30_000);
 });

@@ -35,7 +35,7 @@ import {
   tryRunRoutes,
   type SystemAi,
 } from "../modules/tryrun";
-import { getVideoProvider, type VideoProvider } from "../modules/video";
+import { createVideoProviders, sampleRoutes, type ProviderFactories } from "../modules/video";
 import {
   commentRoutes,
   leaderboardRoutes,
@@ -193,7 +193,7 @@ export interface ApiOptions {
   moderator?: ContentModerator;
   imageCheck?: (bytes: Uint8Array) => Promise<string[]>;
   ai?: SystemAi;
-  video?: VideoProvider;
+  videoFactories?: ProviderFactories;
   mailer?: AdminMailer;
 }
 
@@ -225,7 +225,11 @@ export function createApi(options: ApiOptions = {}) {
         moderator: options.moderator ?? keywordModerator(mediaScanners(env, storage)),
         imageCheck: options.imageCheck ?? imageChecker(env),
         ai: options.ai ?? createSystemAi(env),
-        video: options.video ?? getVideoProvider(env.VIDEO_PROVIDER),
+        videoProviders: createVideoProviders({
+          db: database.db,
+          defaultProvider: env.DEFAULT_PROVIDER,
+          factories: options.videoFactories,
+        }),
         mailer: options.mailer ?? adminMailer(env),
       };
     })());
@@ -366,6 +370,7 @@ export function createApi(options: ApiOptions = {}) {
     .route("/notifications", notificationRoutes)
     .route("/credit", creditRoutes)
     .route("/uploads", uploadRoutes)
+    .route("/samples", sampleRoutes)
     .route("/articles", articleRoutes)
     .route("/admin/articles", adminArticleRoutes)
     .route("/feedback", feedbackRoutes)

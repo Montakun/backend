@@ -5,7 +5,7 @@ import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { refundCredit, rewardVerifiedShare, spendCredit } from "../credit";
 import { canSee, fillPurpose, sharedSkill } from "../prompts";
 import { recordSiteTrial } from "../trials";
-import type { Aspect } from "../video";
+import { VideoProviderError, type Aspect, type VideoProvider } from "../video";
 import type { VerifyResult } from "./ai";
 
 const DAY = 86_400_000;
@@ -37,12 +37,25 @@ export function publicRun(run: Run, image?: { mime: string; base64: string }) {
 
 /**
  * Which kinds can be tried right now. A deployed server never sells a mock result: the mock
- * video provider only points at sample clips that do not exist on the site, so users paid
- * 1 Credit for an empty player (bug 2026-12-18). Locally the mocks stay on for development.
+ * video provider only returns a sample clip, so users would pay 1 Credit for a test pattern
+ * (bug 2026-12-18). Locally the mocks stay on for development.
  */
-export function tryRunSupport(deps: AppDeps) {
-  const real = (provider: string) => provider !== "mock" || !deps.env.deployed;
-  return { image: real(deps.ai.image.provider), video: real(deps.video.name) };
+export async function tryRunSupport(deps: AppDeps) {
+  return { image: canSell(deps, deps.ai.image.provider), video: !!(await tryVideo(deps)) };
+}
+
+const canSell = (deps: AppDeps, provider: string) => provider !== "mock" || !deps.env.deployed;
+
+/** The provider for a new video run, or null when none can be offered now. */
+async function tryVideo(deps: AppDeps): Promise<VideoProvider | null> {
+  try {
+    const video = await deps.videoProviders.default();
+    return canSell(deps, video.name) ? video : null;
+  } catch (err) {
+    if (!(err instanceof VideoProviderError)) throw err;
+    console.error("no video provider", err.code, err.message);
+    return null;
+  }
 }
 
 /**
@@ -56,7 +69,11 @@ export async function startTryRun(deps: AppDeps, user: SessionUser, promptId: st
     throw new ApiError(400, "BAD_REQUEST", "Only image and video prompts can be tried");
   if (p.status !== "published" && p.authorId !== user.id)
     throw new ApiError(400, "BAD_REQUEST", "Only published prompts can be tried");
-  if (!tryRunSupport(deps)[p.kind])
+  const image = p.kind === "image" && canSell(deps, deps.ai.image.provider) ? deps.ai.image : null;
+  const video = p.kind === "video" ? await tryVideo(deps) : null;
+  const provider = image?.provider ?? video?.name;
+  const model = image?.model ?? video?.name;
+  if (!provider || !model)
     throw new ApiError(503, "TRY_RUN_UNAVAILABLE", `Trying ${p.kind} prompts is not open yet`);
 
   // Protect the free daily allowance of the system model (all users together).
@@ -68,15 +85,14 @@ export async function startTryRun(deps: AppDeps, user: SessionUser, promptId: st
   if ((used?.n ?? 0) >= deps.env.TRY_RUN_DAILY_LIMIT)
     throw new ApiError(429, "RATE_LIMITED", "Try-it is busy today, please come back tomorrow");
 
-  const image = p.kind === "image" ? deps.ai.image : null;
   const [run] = await deps.db
     .insert(s.tryRuns)
     .values({
       userId: user.id,
       promptId: p.id,
       kind: p.kind,
-      provider: image ? image.provider : deps.video.name,
-      model: image ? image.model : deps.video.name,
+      provider,
+      model,
       createdAt: deps.now(),
     })
     .returning();
@@ -111,7 +127,7 @@ export async function startTryRun(deps: AppDeps, user: SessionUser, promptId: st
       await recordRun(deps, done!);
       return publicRun(done!, out);
     }
-    const { providerJobId } = await deps.video.submit({
+    const { externalId } = await video!.submit({
       prompt: p.promptText,
       negativePrompt: p.negativePrompt ?? undefined,
       seconds: 5,
@@ -121,7 +137,7 @@ export async function startTryRun(deps: AppDeps, user: SessionUser, promptId: st
     });
     const [started] = await deps.db
       .update(s.tryRuns)
-      .set({ providerJobId })
+      .set({ providerJobId: externalId })
       .where(eq(s.tryRuns.id, run!.id))
       .returning();
     return publicRun(started!);
@@ -157,12 +173,12 @@ export async function getTryRun(deps: AppDeps, user: SessionUser, id: string) {
   if (!run || run.userId !== user.id) throw new ApiError(404, "NOT_FOUND", "No such run");
   if (run.status !== "running" || !run.providerJobId) return publicRun(run);
   try {
-    const r = await deps.video.check(run.providerJobId);
+    const r = await deps.videoProviders.get(run.provider).check(run.providerJobId);
     if (r.status === "running") return { ...publicRun(run), progress: r.progress ?? null };
     if (r.status === "failed") return publicRun(await failRun(deps, run, new Error(r.error)));
     const [done] = await deps.db
       .update(s.tryRuns)
-      .set({ status: "done", resultUrl: r.videoUrl, finishedAt: deps.now() })
+      .set({ status: "done", resultUrl: r.url, finishedAt: deps.now() })
       .where(eq(s.tryRuns.id, run.id))
       .returning();
     await recordRun(deps, done!);
