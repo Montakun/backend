@@ -42,6 +42,8 @@ export function memoryRateLimiter(now: () => number = Date.now): RateLimiter {
   };
 }
 
+const UPSTASH_TIMEOUT_MS = 1_500;
+
 /** Fixed window on Upstash Redis over its REST API (INCR + PEXPIRE NX in one pipeline). */
 export function upstashRateLimiter(
   url: string,
@@ -52,17 +54,26 @@ export function upstashRateLimiter(
     async hit(key, limit, windowMs) {
       const window = Math.floor(Date.now() / windowMs);
       const k = `rl:${key}:${window}`;
-      const res = await fetchFn(`${url.replace(/\/$/, "")}/pipeline`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify([
-          ["INCR", k],
-          ["PEXPIRE", k, String(windowMs), "NX"],
-        ]),
-      });
-      if (!res.ok) return { ok: true, retryAfterS: 0 }; // fail open: availability over strictness
-      const [incr] = (await res.json()) as [{ result: number }];
-      const count = Number(incr?.result ?? 0);
+      let count = 0;
+      try {
+        const res = await fetchFn(`${url.replace(/\/$/, "")}/pipeline`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify([
+            ["INCR", k],
+            ["PEXPIRE", k, String(windowMs), "NX"],
+          ]),
+          // Every request waits for this answer.
+          signal: AbortSignal.timeout(UPSTASH_TIMEOUT_MS),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const [incr] = (await res.json()) as [{ result: number }];
+        count = Number(incr?.result ?? 0);
+      } catch (err) {
+        // Fail open: the site stays up without limits rather than down with them.
+        console.warn("rate limiter unreachable", err instanceof Error ? err.message : err);
+        return { ok: true, retryAfterS: 0 };
+      }
       const retryAfterS = Math.max(1, Math.ceil(((window + 1) * windowMs - Date.now()) / 1000));
       return { ok: count <= limit, retryAfterS };
     },

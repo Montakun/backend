@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, sql } from "drizzle-orm";
 import { z } from "zod";
-import { schema as s } from "../../db";
+import { schema as s, type Db } from "../../db";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { refundCredit, spendCredit } from "../credit";
 import { loadSettings } from "../settings";
@@ -96,8 +96,8 @@ async function messagesOf(deps: AppDeps, chatId: string) {
     .orderBy(asc(s.tryChatMessages.createdAt), asc(s.tryChatMessages.role));
 }
 
-async function latestChat(deps: AppDeps, userId: string, promptId: string) {
-  const [c] = await deps.db
+async function latestChat(db: Db, userId: string, promptId: string) {
+  const [c] = await db
     .select()
     .from(s.tryChats)
     .where(and(eq(s.tryChats.userId, userId), eq(s.tryChats.promptId, promptId)))
@@ -125,7 +125,7 @@ function checkTryable(deps: AppDeps, user: SessionUser, p: Prompt) {
 export async function getTryChat(deps: AppDeps, user: SessionUser, promptId: string) {
   const p = await loadPrompt(deps, user, promptId);
   const settings = await loadSettings(deps.db);
-  const chat = await latestChat(deps, user.id, p.id);
+  const chat = await latestChat(deps.db, user.id, p.id);
   return {
     available: chatAvailable(deps),
     busyToday: Boolean(deps.ai.quotaExhausted?.()),
@@ -145,7 +145,7 @@ export async function getTryChat(deps: AppDeps, user: SessionUser, promptId: str
 export async function startTryChat(deps: AppDeps, user: SessionUser, promptId: string) {
   const p = await loadPrompt(deps, user, promptId);
   checkTryable(deps, user, p);
-  const open = await latestChat(deps, user.id, p.id);
+  const open = await latestChat(deps.db, user.id, p.id);
   if (open && open.messagesUsed < open.messageLimit)
     return {
       chat: publicChat(open),
@@ -155,29 +155,42 @@ export async function startTryChat(deps: AppDeps, user: SessionUser, promptId: s
 
   const settings = await loadSettings(deps.db);
   const now = deps.now();
-  const [chat] = await deps.db
-    .insert(s.tryChats)
-    .values({
-      userId: user.id,
-      promptId: p.id,
-      model: deps.ai.chat.model,
-      messageLimit: settings.try_chat_messages,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .returning();
+  const { chat, opened } = await deps.db.transaction(async (tx) => {
+    // Two clicks at once must not open and pay for two chats: the second waits here, and then
+    // finds the chat of the first.
+    await tx
+      .select({ id: s.profiles.id })
+      .from(s.profiles)
+      .where(eq(s.profiles.id, user.id))
+      .for("update");
+    const twin = await latestChat(tx as unknown as Db, user.id, p.id);
+    if (twin && twin.messagesUsed < twin.messageLimit) return { chat: twin, opened: false };
+    const [created] = await tx
+      .insert(s.tryChats)
+      .values({
+        userId: user.id,
+        promptId: p.id,
+        model: deps.ai.chat.model,
+        messageLimit: settings.try_chat_messages,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+    return { chat: created!, opened: true };
+  });
+  if (!opened) return { chat: publicChat(chat), messages: [], charged: false };
   try {
     await spendCredit(deps, {
       userId: user.id,
-      key: `trychat:${chat!.id}`,
+      key: `trychat:${chat.id}`,
       reason: "try_chat",
       source: { promptId: p.id },
     });
   } catch (err) {
-    await deps.db.delete(s.tryChats).where(eq(s.tryChats.id, chat!.id));
+    await deps.db.delete(s.tryChats).where(eq(s.tryChats.id, chat.id));
     throw err;
   }
-  return { chat: publicChat(chat!), messages: [], charged: true };
+  return { chat: publicChat(chat), messages: [], charged: true };
 }
 
 function systemPrompt(p: Prompt) {
@@ -341,14 +354,19 @@ export async function sendTryChatMessage(
     console.error("try-chat failed", chat.id, err instanceof Error ? err.message : err);
     // Nothing was ever answered in this chat: give the Credit back and drop the chat.
     let refunded = false;
-    if (chat.messagesUsed === 0) {
+    // Asked of the database, not of the row read before the model ran: another message of the same
+    // chat may have been answered meanwhile.
+    const dropped = await deps.db
+      .delete(s.tryChats)
+      .where(and(eq(s.tryChats.id, chat.id), eq(s.tryChats.messagesUsed, 0)))
+      .returning({ id: s.tryChats.id });
+    if (dropped.length) {
       const r = await refundCredit(deps, {
         userId: user.id,
         key: `trychat:${chat.id}`,
         reason: "try_chat_failed",
       });
       refunded = r.refunded > 0;
-      await deps.db.delete(s.tryChats).where(eq(s.tryChats.id, chat.id));
     }
     if (err instanceof AiQuotaError) throw busyToday({ refunded });
     throw new ApiError(502, "UPSTREAM_FAILED", "The model did not answer, please try again", {

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql, type SQL, ne } from "drizzle-orm";
 import { z } from "zod";
 import { schema as s, type Db } from "../../db";
 import { decodeCursor, encodeCursor } from "../../http/helpers";
@@ -308,6 +308,9 @@ function toSkill(deps: AppDeps, r: SkillRow, full = false): Skill {
   };
 }
 
+/** Who shared it; nobody once that account is deleted. */
+const creator = and(eq(s.profiles.id, s.skills.createdBy), ne(s.profiles.status, "deleted"));
+
 export const skillsQuery = z.object({
   q: z.string().trim().max(100).optional(),
   type: z.enum(SKILL_TYPES).optional(),
@@ -341,7 +344,7 @@ export async function listSkills(deps: AppDeps, q: z.infer<typeof skillsQuery>, 
     const rows = (await deps.db
       .select(skillColumns)
       .from(s.skills)
-      .leftJoin(s.profiles, eq(s.profiles.id, s.skills.createdBy))
+      .leftJoin(s.profiles, creator)
       .where(and(...conds))
       .orderBy(...rank)
       .limit(q.limit + 1)
@@ -360,7 +363,7 @@ export async function listSkills(deps: AppDeps, q: z.infer<typeof skillsQuery>, 
   const rows = (await deps.db
     .select(skillColumns)
     .from(s.skills)
-    .leftJoin(s.profiles, eq(s.profiles.id, s.skills.createdBy))
+    .leftJoin(s.profiles, creator)
     .where(and(...conds))
     .orderBy(desc(s.skills.createdAt), desc(s.skills.id))
     .limit(q.limit + 1)) as SkillRow[];
@@ -377,7 +380,7 @@ export async function skillBySlug(deps: AppDeps, viewer: SessionUser | null, slu
   const [r] = (await deps.db
     .select(skillColumns)
     .from(s.skills)
-    .leftJoin(s.profiles, eq(s.profiles.id, s.skills.createdBy))
+    .leftJoin(s.profiles, creator)
     .where(
       and(
         eq(s.skills.slug, slug),
@@ -395,7 +398,7 @@ export async function skillById(deps: AppDeps, id: string) {
   const [r] = (await deps.db
     .select(skillColumns)
     .from(s.skills)
-    .leftJoin(s.profiles, eq(s.profiles.id, s.skills.createdBy))
+    .leftJoin(s.profiles, creator)
     .where(eq(s.skills.id, id))) as SkillRow[];
   return toSkill(deps, r!, true);
 }
@@ -410,7 +413,7 @@ export async function skillsByIds(deps: AppDeps, ids: string[]): Promise<Skill[]
   const rows = (await deps.db
     .select(skillColumns)
     .from(s.skills)
-    .leftJoin(s.profiles, eq(s.profiles.id, s.skills.createdBy))
+    .leftJoin(s.profiles, creator)
     .where(and(inArray(s.skills.id, ids), isPublicSkill))) as SkillRow[];
   const byId = new Map(rows.map((r) => [r.id, toSkill(deps, r, true)]));
   return ids.flatMap((id) => byId.get(id) ?? []);

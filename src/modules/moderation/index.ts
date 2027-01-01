@@ -1,4 +1,4 @@
-export { adminRoutes, reportRoutes } from "./routes";
+export { adminRoutes, commentReportRoutes, reportRoutes } from "./routes";
 export {
   keywordModerator,
   type ContentModerator,
