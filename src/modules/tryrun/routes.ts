@@ -46,9 +46,9 @@ export const promptTryRoutes = new Hono<AppEnv>()
 
 /** Mounted under /api/try-runs: which kinds can be tried, and polling a video run. */
 export const tryRunRoutes = new Hono<AppEnv>()
-  .get("/support", (c) => {
+  .get("/support", async (c) => {
     noStore(c);
-    return c.json(tryRunSupport(c.get("deps")));
+    return c.json(await tryRunSupport(c.get("deps")));
   })
   .get("/:id", async (c) => {
     const user = requireUser(c);

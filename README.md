@@ -157,6 +157,13 @@ Chưa có lần nào thì API không trả `lastTried`; không lấy ngày đăn
 
 `POST /api/uploads` kiểm tra loại và dung lượng theo `LIMITS` (ảnh 20 MB, video 100 MB và 60 giây, avatar 2 MB, cover 5 MB, file skill 10 MB) trước khi ký URL. Có `R2_*` thì trả presigned PUT của R2; không có thì trả URL local ký HMAC. Khi nhận file local, backend kiểm tra chữ ký, kích thước (đọc tối đa đúng số byte đã ký, kể cả khi body gửi dạng chunked) và magic bytes, và mỗi key chỉ ghi được một lần; khi trả file thì dùng `Content-Type` đã lưu lúc ký, kèm `X-Content-Type-Options: nosniff`. Ở production mà không có R2, backend đòi `UPLOAD_SIGNING_SECRET` (hoặc `SESSION_SECRET`) dài ít nhất 32 ký tự. Body JSON của mọi request khác tối đa 1 MB.
 
+## Gen clip (Montakun Video)
+
+- `POST /api/generate` `{ prompt, duration, aspect }` (3–500 ký tự, 5 hoặc 8 giây, `9:16` hoặc `16:9`) tạo job rồi gửi cho provider mặc định. Trả 201 kèm job; provider từ chối thì job là `failed`. Không có provider nào dùng được thì 503 `PROVIDER_UNAVAILABLE` và không tạo job.
+- `GET /api/jobs/:id` (chỉ chủ job) vừa trả trạng thái vừa hỏi provider, tối đa 3 giây một lần cho mỗi job dù bao nhiêu tab đang poll. Khi xong, backend chép clip vào kho file (`u/<người dùng>/<asset>.mp4`) và thêm vào `assets`.
+- Trạng thái: `queued → running → done | failed | canceled`. Lỗi trả về trong `error.code`: `PROMPT_BLOCKED`, `PROVIDER_UNAVAILABLE`, `PROVIDER_ERROR` hoặc `TIMEOUT`. Provider tạm không trả lời thì job vẫn `running` và lần poll sau hỏi lại.
+- Mock chỉ dùng khi chạy local và trong bản demo Docker. Server thật mà vẫn để `mock` thì `POST /api/generate` trả 503 `PROVIDER_UNAVAILABLE`, để clip mẫu không lọt vào kho thật. Mock chạy 8–15 giây, prompt có `#fail` thì lỗi, clip mẫu nằm trong `samples/`.
+
 ## Chống lạm dụng và kiểm duyệt
 
 - Mọi request ghi (không phải GET) bị giới hạn theo người dùng, hoặc IP khi ẩn danh: `RATE_LIMIT_PER_MINUTE` (mặc định 120/phút), lưu trong bộ nhớ, hoặc Upstash khi có `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`. Vượt thì 429 `RATE_LIMITED` kèm `Retry-After`. IP của người ẩn danh lấy từ socket; chỉ khi `TRUST_PROXY=1` (mặc định bật nếu có biến `VERCEL`) mới đọc hop đầu của `X-Forwarded-For` / `X-Real-IP`. Chỉ bật sau proxy ghi đè các header này.
@@ -185,7 +192,7 @@ src/
     articles/         bài viết về AI: đăng, sửa, LLM đọc duyệt, báo cáo, hàng chờ admin
     settings/         app_settings (mốc, thời gian giữ, trần tháng…)
     uploads/          /uploads (R2 hoặc đĩa local)
-    video/            provider adapter (mock); job gen, quota, budget từ Sprint 7
+    video/            provider adapter (mock), job gen clip; quota, budget làm sau
   db/                 schema Drizzle, kết nối PGlite/Postgres, migrate, seed
   storage/            R2, lưu local, giới hạn file
   shared/             core (luật Credit, số phiếu, giờ VN…) và timeline: bản gốc, frontend chép lại

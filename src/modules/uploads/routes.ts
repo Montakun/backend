@@ -23,13 +23,18 @@ const keyFromPath = (c: Ctx) => {
   }
 };
 
-/** Type of a finished file: uploaded through a signed URL, or a smaller copy of a picture. */
+/** Type of a finished file: uploaded through a signed URL, a saved clip, or a smaller picture. */
 async function storedMime(db: Db, key: string): Promise<string | null> {
   const [upload] = await db
     .select({ mime: s.uploads.mime })
     .from(s.uploads)
     .where(and(eq(s.uploads.key, key), eq(s.uploads.status, "uploaded")));
   if (upload) return upload.mime;
+  const [asset] = await db
+    .select({ mime: s.assets.mime })
+    .from(s.assets)
+    .where(and(eq(s.assets.storageKey, key), eq(s.assets.status, "ready")));
+  if (asset) return asset.mime;
   const [copy] = await db
     .select({ id: s.promptMedia.id })
     .from(s.promptMedia)
