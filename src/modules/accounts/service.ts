@@ -6,7 +6,7 @@ import type { PromptLang } from "../../shared/core";
 import { creditBalances, revokePendingForUser } from "../credit";
 import { hideArticlesByAuthor } from "../articles";
 import { author, hideAllByAuthor } from "../prompts";
-import { unreadCount } from "../social";
+import { removeTraces, unreadCount } from "../social";
 import { loadSettings } from "../settings";
 
 type ProfileRow = typeof s.profiles.$inferSelect;
@@ -19,6 +19,7 @@ const toSession = (p: ProfileRow): SessionUser => ({
   role: p.role,
   status: p.status,
   locale: p.locale,
+  videoNews: p.videoNewsAt !== null,
 });
 
 /**
@@ -98,6 +99,8 @@ export interface Viewer {
   locale: PromptLang;
   /** tryRunCost: Credit one try-run takes, so the UI can show runs left = floor(available / cost). */
   credit: { available: number; pending: number; tryRunCost: number };
+  /** Asked to be told when Montakun Video opens. */
+  videoNews: boolean;
   unreadNotifications: number;
 }
 
@@ -114,6 +117,7 @@ export async function viewerOf(deps: AppDeps, user: SessionUser): Promise<Viewer
     role: user.role,
     locale: user.locale === "vi" ? "vi" : "en",
     credit,
+    videoNews: user.videoNews,
     unreadNotifications: unread,
   };
 }
@@ -129,6 +133,7 @@ export async function updateMe(
     avatarUrl?: string | null;
     coverUrl?: string | null;
     locale?: PromptLang;
+    videoNews?: boolean;
   },
 ) {
   if (patch.handle && patch.handle.toLowerCase() !== user.handle.toLowerCase()) {
@@ -154,6 +159,10 @@ export async function updateMe(
         ...(patch.avatarUrl !== undefined ? { avatarUrl: patch.avatarUrl } : {}),
         ...(patch.coverUrl !== undefined ? { coverUrl: patch.coverUrl } : {}),
         ...(patch.locale ? { locale: patch.locale } : {}),
+        // Asking twice keeps the first date: who asked first can be told first.
+        ...(patch.videoNews !== undefined && patch.videoNews !== user.videoNews
+          ? { videoNewsAt: patch.videoNews ? deps.now() : null }
+          : {}),
       })
       .where(eq(s.profiles.id, user.id))
       .returning();
@@ -165,16 +174,23 @@ export async function updateMe(
   }
 }
 
-/** Gap decision 9: soft delete, tickets hidden, pending Credit revoked, ledger kept. */
+/**
+ * Gap decision 9: soft delete, tickets hidden, pending Credit revoked, ledger kept. Skills stay,
+ * because other prompts use them, but without the name.
+ */
 export async function deleteMe(deps: AppDeps, user: SessionUser, confirmHandle: string) {
   if (confirmHandle.toLowerCase() !== user.handle.toLowerCase())
     throw new ApiError(400, "BAD_REQUEST", "Type your handle to confirm");
   await deps.db.transaction(async (t) => {
     const db = t as unknown as Db;
-    await db.update(s.profiles).set({ status: "deleted" }).where(eq(s.profiles.id, user.id));
+    await db
+      .update(s.profiles)
+      .set({ status: "deleted", videoNewsAt: null })
+      .where(eq(s.profiles.id, user.id));
     await hideAllByAuthor(db, user.id);
     await hideArticlesByAuthor(db, user.id);
     await revokePendingForUser(db, user.id);
+    await removeTraces(db, user.id, deps.now());
   });
 }
 

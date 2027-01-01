@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { createTestDb } from "../test/db";
 import { publishTeamPosts, schema as s, teamPosts } from "./index";
 
-describe("team blog posts", () => {
+// Most of these build a database of their own, which alone takes about 4 s on a busy CI machine.
+describe("team blog posts", { timeout: 20_000 }, () => {
   it("have what a member's post needs, and a slug that fits a URL", () => {
     const posts = teamPosts();
     expect(posts.length).toBeGreaterThan(0);
