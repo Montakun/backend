@@ -85,6 +85,21 @@ describe("with the mock provider", () => {
     expect(await assetRows(t, r.json.id)).toEqual([]);
   });
 
+  it("makes no sample clips on a real server, but does in the Docker demo", async () => {
+    const before = await jobCount(t);
+    Object.assign(t.env, { deployed: true });
+    try {
+      const refused = await t.call("POST", "/generate", { as: me, body });
+      expect(refused.status).toBe(503);
+      expect(refused.json.error.code).toBe("PROVIDER_UNAVAILABLE");
+      expect(await jobCount(t)).toBe(before);
+      Object.assign(t.env, { ALLOW_DEV_AUTH: true });
+      expect((await t.call("POST", "/generate", { as: me, body })).status).toBe(201);
+    } finally {
+      Object.assign(t.env, { deployed: false, ALLOW_DEV_AUTH: false });
+    }
+  });
+
   it("shows a job to its owner only", async () => {
     const { id } = (await t.call("POST", "/generate", { as: me, body })).json;
     expect((await t.get(`/jobs/${id}`)).status).toBe(401);

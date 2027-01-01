@@ -114,4 +114,22 @@ describe("library upload limits", () => {
     expect((await sign("x.mp4", "video/mp4", 101 * mb, me, "prompt-media")).status).toBe(413);
     expect((await sign("x.mp3", "audio/mpeg", 10, me, "prompt-media")).status).toBe(400);
   });
+
+  it("takes 1,000 MB in 24 hours from one person, also when asked many times at once", async () => {
+    const mb = 1024 * 1024;
+    const who = "khanhvy";
+    const big = (as = who, purpose?: string) => sign("x.mp4", "video/mp4", 200 * mb, as, purpose);
+    const answers = await Promise.all(Array.from({ length: 7 }, () => big()));
+    expect(answers.map((r) => r.status).sort()).toEqual([200, 200, 200, 200, 429, 429, 429]);
+    expect(answers.find((r) => r.status === 429)!.json.error).toMatchObject({
+      code: "RATE_LIMITED",
+      details: { reason: "library_daily_volume", maxBytes: 1000 * mb },
+    });
+    // What is left can still be used, and nobody else is held back.
+    expect((await sign("x.mp3", "audio/mpeg", 30 * mb, who)).status).toBe(200);
+    expect((await sign("x.mp4", "video/mp4", 90 * mb, who, "prompt-media")).status).toBe(200);
+    expect((await big("minhthu")).status).toBe(200);
+    t.advance(24 * 3600_000 + 1000);
+    expect((await big()).status).toBe(200);
+  });
 });

@@ -156,6 +156,22 @@ describe("ask · answers and Credit", () => {
     expect(asked.length).toBe(calls);
   });
 
+  it("does not show a prompt again that was taken down after it was answered with", async () => {
+    const question = "drone video over rice terraces at dawn";
+    const first = await t.call("POST", "/ask", { as: "khanhvy", body: { question } });
+    const shown = first.json.prompts[0] as { id: string };
+    const set = (status: "hidden" | "published") =>
+      t.db.update(s.prompts).set({ status }).where(eq(s.prompts.id, shown.id));
+    await set("hidden");
+    const calls = asked.length;
+    const again = await t.call("POST", "/ask", { as: "vanloc", body: { question } });
+    await set("published");
+    expect(again.json.prompts.map((p: { id: string }) => p.id)).not.toContain(shown.id);
+    // Its numbers would point at the wrong prompts, so the model is asked anew.
+    expect(again.json.cached).toBeUndefined();
+    expect(asked.length).toBe(calls + 1);
+  });
+
   it("does not reuse an answer for a question that differs only by a number", async () => {
     const calls = asked.length;
     const a = await t.call("POST", "/ask", {

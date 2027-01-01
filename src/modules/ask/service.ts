@@ -6,7 +6,14 @@ import { vnDayStart } from "../../shared/core";
 import type { Needs } from "../../shared/needs";
 import type { Purpose } from "../../shared/purpose";
 import { creditBalances, refundCredit, spendCredit, type JobResult } from "../credit";
-import { buildCards, cardColumns, publicCard, skillsByIds, type CardRow } from "../prompts";
+import {
+  buildCards,
+  cardColumns,
+  isPublic,
+  publicCard,
+  skillsByIds,
+  type CardRow,
+} from "../prompts";
 import { loadSettings } from "../settings";
 import { questionKey, retrieve, sha256, skillInUse, type Ranked } from "./retrieve";
 
@@ -137,7 +144,8 @@ async function materialise(
         })
         .from(s.prompts)
         .innerJoin(s.profiles, eq(s.profiles.id, s.prompts.authorId))
-        .where(inArray(s.prompts.id, pIds))) as (CardRow & {
+        // A kept answer may name a prompt that has been taken down since.
+        .where(and(inArray(s.prompts.id, pIds), isPublic()))) as (CardRow & {
         promptText: string;
         tagList: string | null;
       })[])
@@ -355,24 +363,31 @@ export async function ask(deps: AppDeps, user: SessionUser | null, input: AskInp
           r.order.skills.map((id) => ({ id, score: 0, via: [] })),
         )
       : found;
-    const id = await save(deps, {
-      ...base,
-      mode: "answer",
-      answer: hit.answer,
-      results: hit.results as object,
-      model: hit.model,
-      cached: true,
-    });
-    return {
-      id,
-      mode: "answer" as const,
-      answer: hit.answer,
-      prompts: cached.prompts,
-      skills: cached.skills,
-      usage: await askUsage(deps, user),
-      charged: 0,
-      cached: true,
-    };
+    // The text cites them by number, so with one of them gone it would point at the wrong ones.
+    const complete =
+      !r.order ||
+      (cached.prompts.length === r.order.prompts.length &&
+        cached.skills.length === r.order.skills.length);
+    if (complete) {
+      const id = await save(deps, {
+        ...base,
+        mode: "answer",
+        answer: hit.answer,
+        results: hit.results as object,
+        model: hit.model,
+        cached: true,
+      });
+      return {
+        id,
+        mode: "answer" as const,
+        answer: hit.answer,
+        prompts: cached.prompts,
+        skills: cached.skills,
+        usage: await askUsage(deps, user),
+        charged: 0,
+        cached: true,
+      };
+    }
   }
 
   if (deps.ai.quotaExhausted?.() || (await modelCallsToday(deps)) >= deps.env.ASK_DAILY_ANSWERS)

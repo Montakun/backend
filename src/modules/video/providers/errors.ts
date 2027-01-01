@@ -45,6 +45,21 @@ export function toVideoProviderError(err: unknown): VideoProviderError {
   return new VideoProviderError(codeOf(err), message, { cause: err });
 }
 
+/** The connection was never made. */
+const NEVER_SENT = /CONNECT_TIMEOUT|ETIMEDOUT/;
+/** The connection was lost after it was made. */
+const CUT_OFF = /ECONNRESET|EPIPE|UND_ERR_SOCKET/;
+
+/**
+ * Whether a request that failed may have been carried out all the same: we stopped waiting, or the
+ * connection was lost before the answer. Any other answer, also an error, counts as a refusal.
+ */
+export function mayHaveArrived(err: VideoProviderError): boolean {
+  const sent = err.cause as { cause?: { code?: unknown } } | undefined;
+  const network = String(sent?.cause?.code);
+  return CUT_OFF.test(network) || (err.code === "TIMEOUT" && !NEVER_SENT.test(network));
+}
+
 async function standard<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
