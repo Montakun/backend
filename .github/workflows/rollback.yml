@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 30
     environment: production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Deploy the commit of the tag and check /api/health
         env:
           TAG: ${{ inputs.tag }}
@@ -45,7 +45,7 @@ jobs:
       name: production
       url: https://${{ vars.FLY_APP }}.fly.dev
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: The tag is a release tag
         env:
           TAG: ${{ inputs.tag }}

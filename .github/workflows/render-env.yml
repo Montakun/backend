@@ -24,7 +24,7 @@ jobs:
       RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
       RENDER_PUBLIC_URL: ${{ vars.RENDER_PUBLIC_URL || 'https://montakun-backend.onrender.com' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: superfly/flyctl-actions/setup-flyctl@master
       - name: Copy the settings
         env:
