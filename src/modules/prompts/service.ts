@@ -1,17 +1,4 @@
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  gte,
-  inArray,
-  isNotNull,
-  isNull,
-  ne,
-  or,
-  sql,
-  type SQL,
-} from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { rowsOf, schema as s, type Db } from "../../db";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
@@ -121,7 +108,7 @@ const weekLikes = (db: Db, since: Date) =>
       score: sql<string>`round(sum(${s.likes.weight})::numeric, 4)`.as("score"),
     })
     .from(s.likes)
-    .where(and(isNotNull(s.likes.weight), gte(s.likes.createdAt, since)))
+    .where(and(sql`${s.likes.weight} is not null`, gte(s.likes.createdAt, since)))
     .groupBy(s.likes.promptId)
     .as("week");
 
