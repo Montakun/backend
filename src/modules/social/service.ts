@@ -184,7 +184,8 @@ export async function deleteComment(deps: AppDeps, viewer: SessionUser, id: stri
     throw new ApiError(403, "FORBIDDEN", "Only the author or an admin can delete this comment");
   await tx(deps)(async (db) => {
     await db.update(s.comments).set({ deletedAt: deps.now() }).where(eq(s.comments.id, id));
-    await bumpCounter(db, c.promptId, "commentCount", -1);
+    // A hidden comment is not counted any more.
+    if (!c.hidden) await bumpCounter(db, c.promptId, "commentCount", -1);
   });
 }
 
