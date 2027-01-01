@@ -14,8 +14,10 @@ export interface Storage {
     mime: string,
     size: number,
   ): Promise<{ uploadUrl: string; headers: Record<string, string>; expiresIn: number }>;
-  /** Stores a file the server itself has (a smaller copy of a picture). Replaces an existing one. */
+  /** Stores a file the server itself has (a clip, a smaller picture). Replaces an existing one. */
   put(key: string, mime: string, bytes: Uint8Array): Promise<void>;
+  /** Size of a stored file, or null when it is not there. */
+  size(key: string): Promise<number | null>;
   /** Public URL of a stored key. Absolute paths (seed media under /seed) pass through. */
   publicUrl(key: string): string;
   /** Present only in local mode. */
@@ -32,6 +34,7 @@ export function createStorage(env: BackendEnv): Storage {
       kind: "r2",
       presignPut: client.presignPut,
       put: client.put,
+      size: client.size,
       publicUrl: (k) => (passThrough(k) ? k : client.publicUrl(k)),
     };
   }
@@ -40,6 +43,7 @@ export function createStorage(env: BackendEnv): Storage {
     kind: "local",
     presignPut: local.presignPut,
     put: (key, _mime, bytes) => local.write(key, bytes),
+    size: local.size,
     publicUrl: (k) => (passThrough(k) ? k : local.publicUrl(k)),
     local,
   };

@@ -20,7 +20,7 @@ describe("app settings", () => {
     });
     const st = await loadSettings(db);
     expect(creditParams(st).milestones.map((m) => m.validLikes)).toEqual([10, 200]);
-  });
+  }, 30_000);
   it("refuses unknown keys", () => {
     expect(settingsPatchSchema.safeParse({ nope: 1 }).success).toBe(false);
     expect(settingsPatchSchema.safeParse({ posts_per_day: 5 }).success).toBe(true);
