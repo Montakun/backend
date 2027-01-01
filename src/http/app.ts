@@ -18,6 +18,7 @@ import { importRoutes } from "../modules/imports";
 import {
   adminRoutes,
   keywordModerator,
+  commentReportRoutes,
   reportRoutes,
   nsfwScanner,
   onnxClassifier,
@@ -346,6 +347,7 @@ export function createApi(options: ApiOptions = {}) {
     .route("/try-runs", tryRunRoutes)
     .route("/try-chats", tryChatRoutes)
     .route("/comments", commentRoutes)
+    .route("/comments", commentReportRoutes)
     .route("/skills", skillRoutes)
     .route("/ask", askRoutes)
     .route("/users", userRoutes)

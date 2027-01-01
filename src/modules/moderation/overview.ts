@@ -54,7 +54,9 @@ export async function overview(deps: AppDeps) {
       select (select count(distinct r.target_id) from reports r join prompts x on x.id = r.target_id
           where r.target_type = 'prompt' and r.status = 'open' and x.deleted_at is null) as "reports",
         (select count(*) from prompts where status = 'pending_review' and deleted_at is null) as "pending",
-        (select count(*) from articles where status = 'pending_review' and deleted_at is null) as "articles"`),
+        (select count(*) from articles where status = 'pending_review' and deleted_at is null) as "articles",
+        (select count(distinct r.target_id) from reports r join comments c on c.id = r.target_id
+          where r.target_type = 'comment' and r.status = 'open' and c.deleted_at is null) as "comments"`),
     one(sql`select count(*) as "total" from try_runs`),
     rowsOf<{ day: string; users: string | number; prompts: string | number }>(
       db,
