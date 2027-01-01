@@ -186,9 +186,11 @@ export async function removeTraces(db: Db, userId: string, now: Date) {
     .update(s.comments)
     .set({ deletedAt: now })
     .where(and(eq(s.comments.authorId, userId), isNull(s.comments.deletedAt)))
-    .returning({ promptId: s.comments.promptId });
+    .returning({ promptId: s.comments.promptId, hidden: s.comments.hidden });
   const perPrompt = new Map<string, number>();
-  for (const c of gone) perPrompt.set(c.promptId, (perPrompt.get(c.promptId) ?? 0) + 1);
+  // Hidden ones are not in the count any more.
+  for (const c of gone)
+    if (!c.hidden) perPrompt.set(c.promptId, (perPrompt.get(c.promptId) ?? 0) + 1);
   for (const [promptId, n] of perPrompt) await bumpCounter(db, promptId, "commentCount", -n);
   await db
     .delete(s.follows)
