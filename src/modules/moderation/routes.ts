@@ -33,16 +33,18 @@ import {
   userAction,
 } from "./service";
 
-const reportSchema = z.object({
-  reason: z.enum(REPORT_REASONS),
-  note: z.string().trim().max(1000).optional(),
-  turnstileToken: z.string().max(4096).optional(),
-});
+/** Built when it is used: the modules import each other, and the reasons may not be loaded yet. */
+const reportSchema = () =>
+  z.object({
+    reason: z.enum(REPORT_REASONS),
+    note: z.string().trim().max(1000).optional(),
+    turnstileToken: z.string().max(4096).optional(),
+  });
 
 /** POST /api/comments/:id/report */
 export const commentReportRoutes = new Hono<AppEnv>().post("/:id/report", async (c) => {
   const user = requireUser(c);
-  const input = await body(c, reportSchema);
+  const input = await body(c, reportSchema());
   await requireTurnstile(c, input.turnstileToken);
   await limitRequest(c, "report", user);
   return c.json(await reportComment(c.get("deps"), user, uuidParam(c), input), 201);
@@ -51,7 +53,7 @@ export const commentReportRoutes = new Hono<AppEnv>().post("/:id/report", async 
 /** POST /api/prompts/:id/report */
 export const reportRoutes = new Hono<AppEnv>().post("/:id/report", async (c) => {
   const user = requireUser(c);
-  const input = await body(c, reportSchema);
+  const input = await body(c, reportSchema());
   await requireTurnstile(c, input.turnstileToken);
   await limitRequest(c, "report", user);
   return c.json(await reportPrompt(c.get("deps"), user, uuidParam(c), input), 201);
