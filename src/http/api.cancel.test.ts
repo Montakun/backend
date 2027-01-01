@@ -144,6 +144,18 @@ describe("while something else is going on", () => {
     expect(job!.providerJobId).toBe("late");
   });
 
+  it("books a job canceled while it was being sent, when the provider never answered", async () => {
+    let giveUp!: (err: Error) => void;
+    submit.mockReturnValueOnce(new Promise((_, reject) => (giveUp = reject)));
+    const sending = generate();
+    await vi.waitFor(() => expect(submit).toHaveBeenCalled());
+    const [job] = await t.db.select().from(s.generationJobs);
+    expect((await stop(job!.id)).json.status).toBe("canceled");
+    giveUp(new DOMException("The operation timed out", "TimeoutError"));
+    expect((await sending).json.status).toBe("canceled");
+    expect(await costs()).toEqual(["0.2000"]);
+  });
+
   it("saves no clip when canceled during its download", async () => {
     cancel.mockResolvedValue({ charged: true });
     const id = await start();

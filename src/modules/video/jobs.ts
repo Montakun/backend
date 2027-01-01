@@ -93,7 +93,9 @@ async function fail(
       finishedAt: deps.now(),
     });
     if (moved && job.countsQuota) await returnQuota(tx, job);
-    return { moved, crossed: moved && charged ? await bookCost(deps, tx, job) : null };
+    // Canceled while it was on its way: nobody has booked it, because it had no id yet.
+    const book = charged && (moved || !job.providerJobId);
+    return { moved, crossed: book ? await bookCost(deps, tx, job) : null };
   });
   await warnOwner(deps, crossed);
   return failed ?? (await find(deps, job.id))!;
