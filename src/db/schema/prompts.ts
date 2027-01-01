@@ -49,9 +49,12 @@ export const prompts = pgTable(
     negativePrompt: text("negative_prompt"),
     /** Language the author wrote in; the prompt is never rewritten (SRS §12 i18n). */
     lang: promptLang("lang").notNull(),
-    /** Machine translations cached on demand: { en?: {title, prompt}, vi?: {…} }. */
+    /**
+     * Machine translations cached on demand: { en?: {prompt}, vi?: {…} }. Only seed prompts have a
+     * translated title too.
+     */
     translations: jsonb("translations")
-      .$type<Partial<Record<"en" | "vi", { title: string; prompt: string }>>>()
+      .$type<Partial<Record<"en" | "vi", { title?: string; prompt: string }>>>()
       .notNull()
       .default(sql`'{}'::jsonb`),
     /** What it is for, one short line per language, shown on cards. Written by the author or the LLM. */

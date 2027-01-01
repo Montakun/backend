@@ -29,7 +29,8 @@ export async function overview(deps: AppDeps) {
         count(*) filter (where p.status = 'banned') as "banned",
         count(*) filter (where ${member} and exists (
           select 1 from prompts x where x.author_id = p.id and x.status = 'published' and x.deleted_at is null
-        )) as "contributors"
+        )) as "contributors",
+        count(*) filter (where ${member} and p.video_news_at is not null) as "videoNews"
       from profiles p`),
     rowsOf<{ kind: string; status: string; n: string | number; skill: string | number }>(
       db,
@@ -54,7 +55,9 @@ export async function overview(deps: AppDeps) {
       select (select count(distinct r.target_id) from reports r join prompts x on x.id = r.target_id
           where r.target_type = 'prompt' and r.status = 'open' and x.deleted_at is null) as "reports",
         (select count(*) from prompts where status = 'pending_review' and deleted_at is null) as "pending",
-        (select count(*) from articles where status = 'pending_review' and deleted_at is null) as "articles"`),
+        (select count(*) from articles where status = 'pending_review' and deleted_at is null) as "articles",
+        (select count(distinct r.target_id) from reports r join comments c on c.id = r.target_id
+          where r.target_type = 'comment' and r.status = 'open' and c.deleted_at is null) as "comments"`),
     one(sql`select count(*) as "total" from try_runs`),
     rowsOf<{ day: string; users: string | number; prompts: string | number }>(
       db,

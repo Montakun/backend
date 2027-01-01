@@ -5,4 +5,4 @@ import { recheckArticles } from "./check";
 registerCronJob("recheck-articles", recheckArticles);
 
 export { adminArticleRoutes, articleRoutes } from "./routes";
-export { hideArticlesByAuthor } from "./service";
+export { articleAddresses, hideArticlesByAuthor } from "./service";

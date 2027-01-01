@@ -1,6 +1,6 @@
 {
-  "id": "484fbedd-9196-4195-a3eb-a113af959b87",
-  "prevId": "e5e1eff0-fb36-4bff-a0b1-bd63dab45c06",
+  "id": "37c0cef7-2cee-4533-a14b-a2c52c768b52",
+  "prevId": "865761e0-ea94-4b21-ae12-37fc4c9ac8f5",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -199,6 +199,12 @@
         },
         "verified_at": {
           "name": "verified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "video_news_at": {
+          "name": "video_news_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

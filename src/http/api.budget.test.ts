@@ -145,6 +145,23 @@ describe("the ledger", () => {
     expect((await ledger()).map((r) => r.actualUsd)).toEqual(["0.2000"]);
   });
 
+  it("books a clip that was sent without an answer, because the provider may bill it", async () => {
+    await saveSettings(t.db, { budget_usd: 0.2 });
+    submit.mockRejectedValueOnce(new DOMException("The operation timed out", "TimeoutError"));
+    const r = await generate();
+    expect(r.json).toMatchObject({ status: "failed", error: { code: "TIMEOUT" } });
+    expect((await ledger()).map((l) => [l.jobId, l.actualUsd])).toEqual([[r.json.id, "0.2000"]]);
+    expect((await generate()).json.error.code).toBe("BUDGET_EXCEEDED");
+  });
+
+  it("books nothing when the request never reached the provider", async () => {
+    submit.mockRejectedValueOnce(
+      Object.assign(new TypeError("fetch failed"), { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } }),
+    );
+    expect((await generate()).json.error.code).toBe("TIMEOUT");
+    expect(await ledger()).toEqual([]);
+  });
+
   it("books nothing for a clip from the cache", async () => {
     const body = { prompt: "same words", fresh: false };
     const { id } = (await generate(body)).json;
