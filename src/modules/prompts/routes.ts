@@ -12,8 +12,10 @@ import {
   uuidParam,
 } from "../../http/helpers";
 import { limitRequest } from "../../http/limits";
-import { ApiError, type AppEnv } from "../../http/types";
+import { describeError } from "../../http/log";
+import { ApiError, type AppDeps, type AppEnv } from "../../http/types";
 import { publicCard } from "./cards";
+import { resizePictures } from "./pictures";
 import {
   cardPage,
   createPrompt,
@@ -41,6 +43,12 @@ import {
 } from "./skills";
 import { translatePrompt } from "./translate";
 import type { Db } from "../../db";
+
+/** The author does not wait for it. What fails here is picked up by the hourly job. */
+const resizeSoon = (deps: AppDeps, promptId: string) =>
+  void resizePictures(deps, promptId).catch((err: unknown) =>
+    console.error("resize after posting", describeError(err)),
+  );
 
 export const promptRoutes = new Hono<AppEnv>()
   /** GET /api/prompts: feed tabs new | top-week | following, filters, search, cursor. */
@@ -72,13 +80,19 @@ export const promptRoutes = new Hono<AppEnv>()
     const input = await body(c, createPromptSchema);
     await requireTurnstile(c, input.turnstileToken);
     await limitRequest(c, "create", user);
-    return c.json(await createPrompt(c.get("deps"), user, input), 201);
+    const deps = c.get("deps");
+    const created = await createPrompt(deps, user, input);
+    if (input.media?.length) resizeSoon(deps, created.id);
+    return c.json(created, 201);
   })
   .patch("/:id", async (c) => {
     const user = requireUser(c);
     const input = await body(c, updatePromptSchema);
     noStore(c);
-    return c.json(await updatePrompt(c.get("deps"), user, uuidParam(c), input));
+    const deps = c.get("deps");
+    const updated = await updatePrompt(deps, user, uuidParam(c), input);
+    if (input.media?.length) resizeSoon(deps, updated.id);
+    return c.json(updated);
   })
   .delete("/:id", async (c) => {
     const user = requireUser(c);
