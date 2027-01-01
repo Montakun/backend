@@ -1,21 +1,66 @@
+import { asc } from "drizzle-orm";
+import { schema as s, type Db } from "../../../db";
+import { VideoProviderError, withStandardErrors } from "./errors";
 import { createMockProvider } from "./mock";
 import { PROVIDER_NAMES, type ProviderName, type VideoProvider } from "./types";
 
-/**
- * Picks the provider from VIDEO_PROVIDER (default "mock").
- * Paid providers are added as one file each (fal.ts, veo.ts, …) in Sprint 7+.
- */
-export function getVideoProvider(
-  name: string | undefined = process.env.VIDEO_PROVIDER,
-): VideoProvider {
-  const chosen = (name ?? "mock") as ProviderName;
-  if (!PROVIDER_NAMES.includes(chosen)) throw new Error(`Unknown VIDEO_PROVIDER "${name}"`);
-  switch (chosen) {
-    case "mock":
-      return createMockProvider();
-    default:
-      throw new Error(
-        `Provider "${chosen}" is not implemented yet. Use VIDEO_PROVIDER=mock until Montakun Video Sprint 7.`,
+export type ProviderFactories = Partial<Record<ProviderName, () => VideoProvider>>;
+
+/** A new provider is one file plus one line here; job logic does not change. */
+const FACTORIES: ProviderFactories = { mock: () => createMockProvider() };
+
+export interface VideoProviderRegistry {
+  /**
+   * The provider for a new job: the enabled default row of provider_config (the admin can change
+   * it without a deploy), or DEFAULT_PROVIDER when there is none.
+   */
+  default(): Promise<VideoProvider>;
+  /**
+   * The provider a job was submitted to. Works for a disabled provider too, so jobs already
+   * running there can still finish.
+   */
+  get(name: string): VideoProvider;
+}
+
+export function createVideoProviders(opts: {
+  db: Db;
+  defaultProvider: ProviderName;
+  factories?: ProviderFactories;
+}): VideoProviderRegistry {
+  const factories = opts.factories ?? FACTORIES;
+  // One instance per name: the mock keeps its jobs in memory.
+  const instances = new Map<string, VideoProvider>();
+
+  function get(name: string): VideoProvider {
+    const existing = instances.get(name);
+    if (existing) return existing;
+    const known = PROVIDER_NAMES.find((n) => n === name);
+    const create = known && factories[known];
+    if (!create)
+      throw new VideoProviderError(
+        "PROVIDER_UNAVAILABLE",
+        known ? `Provider "${name}" is not implemented yet` : `Unknown video provider "${name}"`,
       );
+    const provider = withStandardErrors(create());
+    instances.set(name, provider);
+    return provider;
   }
+
+  return {
+    get,
+    async default() {
+      const rows = await opts.db
+        .select({
+          name: s.providerConfig.name,
+          enabled: s.providerConfig.enabled,
+          isDefault: s.providerConfig.isDefault,
+        })
+        .from(s.providerConfig)
+        .orderBy(asc(s.providerConfig.name));
+      const name = rows.find((r) => r.enabled && r.isDefault)?.name ?? opts.defaultProvider;
+      if (rows.some((r) => r.name === name && !r.enabled))
+        throw new VideoProviderError("PROVIDER_UNAVAILABLE", `Provider "${name}" is disabled`);
+      return get(name);
+    },
+  };
 }
