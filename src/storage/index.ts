@@ -14,7 +14,7 @@ export interface Storage {
     mime: string,
     size: number,
   ): Promise<{ uploadUrl: string; headers: Record<string, string>; expiresIn: number }>;
-  /** Stores a file the server itself has (a generated clip). Replaces an existing one. */
+  /** Stores a file the server itself has (a clip, a smaller picture). Replaces an existing one. */
   put(key: string, mime: string, bytes: Uint8Array): Promise<void>;
   /** Size of a stored file, or null when it is not there. */
   size(key: string): Promise<number | null>;

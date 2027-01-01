@@ -77,6 +77,13 @@ jobs:
           curl -fsS --max-time 110 \
             -X POST -H "Authorization: Bearer $CRON_SECRET" "$BACKEND/api/internal/cron/fill-needs"
           echo
+      - name: Make the smaller copies of pictures that have none
+        # It starts no new picture after 75 s; the next run goes on.
+        continue-on-error: true
+        run: |
+          curl -fsS --max-time 110 \
+            -X POST -H "Authorization: Bearer $CRON_SECRET" "$BACKEND/api/internal/cron/resize-pictures"
+          echo
       - name: Check blog posts the system LLM has not judged yet
         # They wait for it: "valid" publishes them, "invalid" sends them to the admin.
         continue-on-error: true

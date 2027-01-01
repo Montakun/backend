@@ -15,6 +15,7 @@ import {
   toVideoProviderError,
   VideoProviderError,
   type ProviderErrorCode,
+  type VideoProvider,
 } from "./providers";
 
 type Job = typeof s.generationJobs.$inferSelect;
@@ -122,6 +123,17 @@ async function publicJob(deps: AppDeps, job: Job) {
   };
 }
 
+/**
+ * The provider for a new clip. The mock only returns a sample, so on a deployed server people would
+ * fill their library and the storage with test patterns. The Docker demo (ALLOW_DEV_AUTH) keeps it.
+ */
+async function newClipProvider({ env, videoProviders }: AppDeps): Promise<VideoProvider> {
+  const provider = await videoProviders.default();
+  if (provider.name === "mock" && env.deployed && !env.ALLOW_DEV_AUTH)
+    throw new VideoProviderError("PROVIDER_UNAVAILABLE", "The mock is refused on a real server");
+  return provider;
+}
+
 /** A finished job that points the viewer's own copy of the library entry at an existing clip. */
 async function reuseClip(
   deps: AppDeps,
@@ -164,7 +176,7 @@ export async function startJob(
   user: SessionUser,
   { fresh, ...input }: z.infer<typeof generateSchema>,
 ) {
-  const provider = await deps.videoProviders.default().catch((err: unknown) => {
+  const provider = await newClipProvider(deps).catch((err: unknown) => {
     if (!(err instanceof VideoProviderError)) throw err;
     console.error("no video provider", err.code, err.message);
     throw new ApiError(503, "PROVIDER_UNAVAILABLE", "Generating video is not available right now");

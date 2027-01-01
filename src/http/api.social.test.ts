@@ -210,6 +210,34 @@ describe("my account", () => {
     expect((await t.get("/users/vanloc_cantho")).json.bio).toBe("Mekong timelapses");
   });
 
+  it("keeps who wants to hear about Montakun Video, with the first date, until they take it back", async () => {
+    const date = async () =>
+      (
+        await t.database.query<{ at: Date | null }>(
+          "select video_news_at as at from profiles where handle = 'quanghuy'",
+        )
+      )[0]!.at;
+    const set = (videoNews: boolean) =>
+      t.call("PATCH", "/me", { as: "quanghuy", body: { videoNews } });
+    const waiting = async () => (await t.get("/admin/overview", "admin")).json.users.videoNews;
+
+    expect((await t.get("/me", "quanghuy")).json.viewer.videoNews).toBe(false);
+    expect((await set(true)).json.viewer.videoNews).toBe(true);
+    const first = await date();
+    expect(first).not.toBeNull();
+    expect(await waiting()).toBe(1);
+    t.advance(60_000);
+    await set(true);
+    expect(await date()).toEqual(first);
+    // Another edit leaves it alone.
+    await t.call("PATCH", "/me", { as: "quanghuy", body: { bio: "hi" } });
+    expect(await date()).toEqual(first);
+    expect((await set(false)).json.viewer.videoNews).toBe(false);
+    expect(await date()).toBeNull();
+    expect(await waiting()).toBe(0);
+    expect((await t.call("PATCH", "/me", { body: { videoNews: true } })).status).toBe(401);
+  });
+
   it("deletes an account: tickets hidden, pending Credit revoked, session gone", async () => {
     expect(
       (await t.call("DELETE", "/me", { as: "minhthu", body: { confirmHandle: "nope" } })).status,

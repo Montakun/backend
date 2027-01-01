@@ -77,6 +77,19 @@ if [ "$liked" != "true" ]; then
   jq -e '.liked == true' "$tmp/body" >/dev/null || fail "like: $(cat "$tmp/body")"
 fi
 
+step "the same click twice at once (only a real database runs two transactions side by side)"
+for path in "/api/prompts/$prompt_id/save" "/api/prompts/$prompt_id/like" "/api/users/quanghuy/follow"; do
+  for round in 1 2 3; do
+    for i in 1 2 3; do
+      curl -sS -o /dev/null -w '%{http_code}\n' -X POST -H "cookie: $cookie" -H 'content-type: application/json' \
+        --data '{}' "$BASE_URL$path" >"$tmp/twin$i" &
+    done
+    wait
+    [ "$(cat "$tmp"/twin[123] | sort -u)" = "200" ] ||
+      fail "POST $path three times at once: $(cat "$tmp"/twin[123] | tr '\n' ' ')"
+  done
+done
+
 step "admin overview"
 code="$(req POST /api/dev/sign-in -H 'content-type: application/json' --data '{"handle":"admin"}')"
 expect_status 200 "$code" "POST /api/dev/sign-in (admin)"
