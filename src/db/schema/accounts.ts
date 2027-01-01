@@ -45,6 +45,8 @@ export const profiles = pgTable(
     teamId: uuid("team_id").references(() => teams.id, { onDelete: "set null" }),
     trustScore: real("trust_score").notNull().default(50),
     verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    /** Asked to be told when Montakun Video opens (MON-128). Null: did not ask, or took it back. */
+    videoNewsAt: timestamp("video_news_at", { withTimezone: true }),
     badges: jsonb("badges")
       .$type<string[]>()
       .default(sql`'[]'::jsonb`),

@@ -8,7 +8,7 @@ import { limitAction } from "../../http/limits";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
 import { detectPromptLang, promptLangSchema, type PromptLang } from "../../shared/core";
 import { logModerationAction, type ReportReason } from "../moderation";
-import { author } from "../prompts";
+import { author, SITEMAP_MAX } from "../prompts";
 import { loadSettings } from "../settings";
 import { notify } from "../social";
 import { judge, logHeld, notifyAuthor, type Outcome } from "./check";
@@ -135,6 +135,17 @@ export async function listArticles(
     q,
   );
   return { items: rows.map((r) => item(inLocale(r, q.locale))), nextCursor };
+}
+
+/** Address and date of every live post, for the sitemap. */
+export async function articleAddresses(db: Db) {
+  const rows = await db
+    .select({ slug: s.articles.slug, at: s.articles.publishedAt })
+    .from(s.articles)
+    .where(isLive())
+    .orderBy(desc(s.articles.publishedAt), desc(s.articles.id))
+    .limit(SITEMAP_MAX.articles);
+  return rows.map((r) => ({ slug: r.slug, at: r.at?.toISOString() ?? null }));
 }
 
 /** The viewer's own posts that are not live, so they can follow the review. */

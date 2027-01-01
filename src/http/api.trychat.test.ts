@@ -275,6 +275,58 @@ describe("try-chat when the free daily allowance is used up", () => {
   }, 60_000);
 });
 
+describe("two things at once in a try-it chat", () => {
+  it("opens and charges one chat for two clicks", async () => {
+    const p = await promptOf("app");
+    await setBalance("thuha", 5);
+    const open = () => t.call("POST", `/prompts/${p.id}/try-chat`, { as: "thuha" });
+    const both = await Promise.all([open(), open()]);
+    expect(new Set(both.map((r) => r.json.chat.id)).size).toBe(1);
+    expect(both.map((r) => r.json.charged).sort()).toEqual([false, true]);
+    expect(await balance("thuha")).toBe(4);
+  });
+
+  it("keeps a chat that was answered while another first message failed", async () => {
+    const second: { send?: () => Promise<{ status: number }> } = {};
+    const base = createSystemAi({ AI_PROVIDER: "mock", CF_IMAGE_MODEL: "x", CF_LLM_MODEL: "x" });
+    let calls = 0;
+    const q = await createTestApi({
+      ai: {
+        ...base,
+        chat: {
+          ...base.chat,
+          reply: async (input) => {
+            if (++calls > 1) return base.chat.reply(input);
+            // The second message is answered before the first one gives up.
+            expect((await second.send!()).status).toBe(200);
+            throw new Error("down");
+          },
+        },
+      },
+      imageCheck: async () => [],
+    });
+    const p = (
+      await q.db
+        .select()
+        .from(s.prompts)
+        .where(and(eq(s.prompts.kind, "app"), eq(s.prompts.status, "published")))
+        .limit(1)
+    )[0]!;
+    const { json } = await q.call("POST", `/prompts/${p.id}/try-chat`, { as: "lananh" });
+    const credit = async () => (await q.get("/me", "lananh")).json.viewer.credit.available;
+    const paid = await credit();
+    const send = () =>
+      q.call("POST", `/try-chats/${json.chat.id}/messages`, { as: "lananh", body: { text: "hi" } });
+    second.send = send;
+    const r = await send();
+    expect(r).toMatchObject({ status: 502, json: { error: { details: { refunded: false } } } });
+    expect(await credit()).toBe(paid);
+    const now = await q.get(`/prompts/${p.id}/try-chat`, "lananh");
+    expect(now.json.chat.messagesUsed).toBe(1);
+    expect(now.json.messages).toHaveLength(2);
+  }, 60_000);
+});
+
 describe("own chat model (CHAT_URL)", () => {
   const env = {
     AI_PROVIDER: "cloudflare" as const,
