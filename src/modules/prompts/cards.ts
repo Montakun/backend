@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { schema as s, type Db } from "../../db";
 import type { Storage } from "../../storage";
+import { resizedCopies } from "./pictures";
 import type { PromptKind, PromptLang, PromptStatus } from "../../shared/core";
 import { publicNeeds, type Needs, type StoredNeeds } from "../../shared/needs";
 import { purposeOf, type Purpose } from "../../shared/purpose";
@@ -16,6 +17,8 @@ export interface Media {
   kind: "image" | "video" | "screenshot";
   src: string;
   poster?: string;
+  /** Smaller copies of the picture (of a video: of its poster), narrowest first. */
+  resized?: { width: number; src: string }[];
   width: number;
   height: number;
   durationS?: number;
@@ -89,7 +92,7 @@ export type CardRow = {
   kind: PromptKind;
   title: string;
   lang: PromptLang;
-  translations: Partial<Record<PromptLang, { title: string; prompt: string }>>;
+  translations: Partial<Record<PromptLang, { title?: string; prompt: string }>>;
   purpose: Purpose;
   needs: StoredNeeds | null;
   model: string;
@@ -124,11 +127,15 @@ export const author = (r: {
 
 export function toMedia(storage: Storage, m: typeof s.promptMedia.$inferSelect | undefined): Media {
   if (!m) return { id: "", kind: "image", src: "", width: 4, height: 5 };
+  const resized = resizedCopies(m.variants);
   return {
     id: m.id,
     kind: m.kind,
     src: storage.publicUrl(m.storageKey),
     ...(m.posterKey ? { poster: storage.publicUrl(m.posterKey) } : {}),
+    ...(resized.length
+      ? { resized: resized.map((r) => ({ width: r.width, src: storage.publicUrl(r.key) })) }
+      : {}),
     width: m.width,
     height: m.height,
     ...(m.durationSec != null ? { durationS: m.durationSec } : {}),

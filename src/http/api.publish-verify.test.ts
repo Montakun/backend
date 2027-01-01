@@ -14,6 +14,7 @@ const ai: SystemAi = {
   image: mock.image,
   chat: mock.chat,
   embed: mock.embed,
+  translator: mock.translator,
   verifier: {
     model: mock.verifier.model,
     verify: async (input) => {
