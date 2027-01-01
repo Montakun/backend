@@ -159,6 +159,16 @@ describe("feed", () => {
   });
 });
 
+describe("a search for signs only", () => {
+  it.each(["???", "🔥", "!!! &", "..."])("finds nothing for %s, not everything", async (q) => {
+    for (const tab of ["new", "mix"]) {
+      const r = await t.get<Page>(`/prompts?tab=${tab}&q=${encodeURIComponent(q)}`);
+      expect(r.status).toBe(200);
+      expect(r.json.items).toEqual([]);
+    }
+  });
+});
+
 describe("detail", () => {
   const terraces = "drone-over-the-mu-cang-chai-terraces-at-dawn-482";
 

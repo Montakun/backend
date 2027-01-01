@@ -10,7 +10,7 @@ import { createAuthenticator } from "../auth";
 import { openDatabase, type Database } from "../db";
 import { backendEnv, type BackendEnv } from "../env";
 import { accountRoutes, devRoutes, loadSessionUser } from "../modules/accounts";
-import { adminArticleRoutes, articleRoutes } from "../modules/articles";
+import { adminArticleRoutes, articleAddresses, articleRoutes } from "../modules/articles";
 import { askRoutes } from "../modules/ask";
 import { creditRoutes, cronRoutes } from "../modules/credit";
 import { adminFeedbackRoutes, feedbackRoutes } from "../modules/feedback";
@@ -18,6 +18,7 @@ import { importRoutes } from "../modules/imports";
 import {
   adminRoutes,
   keywordModerator,
+  commentReportRoutes,
   reportRoutes,
   nsfwScanner,
   onnxClassifier,
@@ -26,7 +27,7 @@ import {
   type NsfwModelMeta,
   type ScannedMedia,
 } from "../modules/moderation";
-import { promptRoutes, skillRoutes } from "../modules/prompts";
+import { promptAddresses, promptRoutes, skillAddresses, skillRoutes } from "../modules/prompts";
 import {
   createSystemAi,
   promptTryRoutes,
@@ -55,7 +56,7 @@ import { assetRoutes } from "../modules/assets";
 import { uploadRoutes } from "../modules/uploads";
 import { createStorage, type Storage } from "../storage";
 import { blockedAtEdge, edgeClientIp, ipBucket } from "./edge";
-import { clientIp } from "./helpers";
+import { cacheFor, clientIp } from "./helpers";
 import { errorWindow } from "./error-window";
 import { describeError } from "./log";
 import { adminMailer, type AdminMailer } from "./mailer";
@@ -349,6 +350,17 @@ export function createApi(options: ApiOptions = {}) {
       };
       return c.json(body, body.ok ? 200 : 503);
     })
+    /** Addresses of everything public, for the website's sitemap.xml. */
+    .get("/sitemap", async (c) => {
+      const { db } = c.get("deps");
+      const [prompts, skills, articles] = await Promise.all([
+        promptAddresses(db),
+        skillAddresses(db),
+        articleAddresses(db),
+      ]);
+      cacheFor(c, 3600);
+      return c.json({ prompts, skills, articles });
+    })
     .route("/me", accountRoutes)
     .route("/dev", devRoutes)
     .route("/prompts", promptRoutes)
@@ -359,6 +371,7 @@ export function createApi(options: ApiOptions = {}) {
     .route("/try-runs", tryRunRoutes)
     .route("/try-chats", tryChatRoutes)
     .route("/comments", commentRoutes)
+    .route("/comments", commentReportRoutes)
     .route("/skills", skillRoutes)
     .route("/ask", askRoutes)
     .route("/users", userRoutes)

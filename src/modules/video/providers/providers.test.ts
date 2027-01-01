@@ -8,6 +8,7 @@ import {
   createMockProvider,
   createVideoProviders,
   estimateUsd,
+  mayHaveArrived,
   providerFactories,
   promptHash,
   toVideoProviderError,
@@ -104,6 +105,23 @@ describe("standard error codes", () => {
     expect(
       withStandardErrors(fakeProvider({ name: "fal", submit: fail, check: fail })).cancel,
     ).toBeUndefined();
+  });
+});
+
+describe("a request without an answer", () => {
+  const failed = (code: string) => new TypeError("fetch failed", { cause: { code } });
+  it.each([
+    ["we stopped waiting", new DOMException("too slow", "TimeoutError"), true],
+    ["no headers in time", failed("UND_ERR_HEADERS_TIMEOUT"), true],
+    ["the connection was closed", failed("UND_ERR_SOCKET"), true],
+    ["the connection was reset", failed("ECONNRESET"), true],
+    ["a proxy gave up", Object.assign(new Error("gateway"), { status: 504 }), true],
+    ["never connected", failed("UND_ERR_CONNECT_TIMEOUT"), false],
+    ["nobody listens", failed("ECONNREFUSED"), false],
+    ["refused", Object.assign(new Error("busy"), { status: 429 }), false],
+    ["blocked by the provider", new VideoProviderError("PROMPT_BLOCKED"), false],
+  ])("may have arrived or not: %s", (_, err, arrived) => {
+    expect(mayHaveArrived(toVideoProviderError(err))).toBe(arrived);
   });
 });
 

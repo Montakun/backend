@@ -26,6 +26,12 @@ const LIBRARY = {
   audio: { mimes: ALLOWED_MIME.audio, maxBytes: 30 * MB },
 } as const satisfies Record<string, { mimes: readonly string[]; maxBytes: number }>;
 
+/**
+ * Library files one person may send within 24 hours: five of the largest videos. The limit by number
+ * of files alone would allow 60 GB a day.
+ */
+export const LIBRARY_BYTES_PER_DAY = 1000 * MB;
+
 const MAX_BYTES: Record<UploadKind, number> = {
   image: LIMITS.imageMaxBytes,
   video: LIMITS.videoMaxBytes,

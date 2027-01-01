@@ -1,4 +1,17 @@
-import { and, asc, desc, eq, gte, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { z } from "zod";
 import { rowsOf, schema as s, type Db } from "../../db";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
@@ -34,6 +47,7 @@ import {
   type CardWithStatus,
   type Media,
 } from "./cards";
+import { canTranslate, otherLang } from "./translate";
 import { mixFeed } from "./mix";
 import {
   checkSkillFile,
@@ -97,10 +111,20 @@ function searchCond(q: string): SQL | undefined {
   );
 }
 
-const weekScore = (since: Date) =>
-  sql<string>`coalesce((select round(sum(l.weight)::numeric, 4) from likes l
-    where l.prompt_id = ${s.prompts.id} and l.weight is not null
-      and l.created_at >= ${since.toISOString()}::timestamptz), 0)::text`;
+/**
+ * This week's likes per prompt, added up once for all of them. Asking prompt by prompt read the
+ * whole table of likes for each: over a second on the home page with 1,600 prompts.
+ */
+const weekLikes = (db: Db, since: Date) =>
+  db
+    .select({
+      promptId: s.likes.promptId,
+      score: sql<string>`round(sum(${s.likes.weight})::numeric, 4)`.as("score"),
+    })
+    .from(s.likes)
+    .where(and(sql`${s.likes.weight} is not null`, gte(s.likes.createdAt, since)))
+    .groupBy(s.likes.promptId)
+    .as("week");
 
 /** Public prompts matching the feed filters (kind, language, model, search box). */
 export function filterConds(q: FeedQuery): SQL[] {
@@ -115,8 +139,8 @@ export function filterConds(q: FeedQuery): SQL[] {
       ),
     );
   if (q.q) {
-    const cond = searchCond(q.q);
-    if (cond) conds.push(cond);
+    // Only signs or emoji: nothing matches, rather than everything.
+    conds.push(searchCond(q.q) ?? sql`false`);
   }
   return conds;
 }
@@ -131,42 +155,61 @@ export async function feed(deps: AppDeps, viewer: SessionUser | null, q: FeedQue
       sql`${s.prompts.authorId} in (select followee_id from follows where follower_id = ${viewer.id})`,
     );
   }
-  const score = weekScore(vnWeekStart(deps.now()));
   const ts = sql<string>`${s.prompts.publishedAt}::text`;
-  if (q.tab === "top-week") {
-    const c = decodeCursor(q.cursor, 3);
-    if (c)
-      conds.push(
-        sql`(${score}::numeric, ${s.prompts.publishedAt}, ${s.prompts.id}) < (${String(c[0])}::numeric, ${String(c[1])}::timestamptz, ${String(c[2])}::uuid)`,
-      );
-  } else {
-    const c = decodeCursor(q.cursor, 2);
-    if (c)
-      conds.push(
-        sql`(${s.prompts.publishedAt}, ${s.prompts.id}) < (${String(c[0])}::timestamptz, ${String(c[1])}::uuid)`,
-      );
-  }
+  if (q.tab === "top-week") return topOfWeek(deps, viewer, q, conds);
+  const c = decodeCursor(q.cursor, 2);
+  if (c)
+    conds.push(
+      sql`(${s.prompts.publishedAt}, ${s.prompts.id}) < (${String(c[0])}::timestamptz, ${String(c[1])}::uuid)`,
+    );
   const rows = await db
-    .select({ ...cardColumns, cTs: ts, score })
+    .select({ ...cardColumns, cTs: ts })
     .from(s.prompts)
     .innerJoin(s.profiles, eq(s.profiles.id, s.prompts.authorId))
     .where(and(...conds))
-    .orderBy(
-      ...(q.tab === "top-week" ? [sql`${score}::numeric desc`] : []),
-      desc(s.prompts.publishedAt),
-      desc(s.prompts.id),
-    )
+    .orderBy(desc(s.prompts.publishedAt), desc(s.prompts.id))
     .limit(q.limit + 1);
-  const more = rows.length > q.limit;
   const page = rows.slice(0, q.limit);
   const last = page[page.length - 1];
-  const items = (await buildCards(db, deps.storage, page as CardRow[], viewer?.id)).map(publicCard);
   return {
-    items,
+    items: (await buildCards(db, deps.storage, page as CardRow[], viewer?.id)).map(publicCard),
+    nextCursor: rows.length > q.limit && last ? encodeCursor([last.cTs, last.id]) : null,
+  };
+}
+
+/** Most valid likes since Monday first; prompts without any follow, newest first. */
+async function topOfWeek(
+  { db, now, storage }: AppDeps,
+  viewer: SessionUser | null,
+  q: FeedQuery,
+  conds: SQL[],
+) {
+  const week = weekLikes(db, vnWeekStart(now()));
+  const score = sql`coalesce(${week.score}, 0)`;
+  const c = decodeCursor(q.cursor, 3);
+  if (c)
+    conds.push(
+      sql`(${score}, ${s.prompts.publishedAt}, ${s.prompts.id}) < (${String(c[0])}::numeric, ${String(c[1])}::timestamptz, ${String(c[2])}::uuid)`,
+    );
+  const rows = await db
+    .select({
+      ...cardColumns,
+      cTs: sql<string>`${s.prompts.publishedAt}::text`,
+      // Not named "score": ORDER BY would then sort the text.
+      scoreText: sql<string>`${score}::text`.as("score_text"),
+    })
+    .from(s.prompts)
+    .innerJoin(s.profiles, eq(s.profiles.id, s.prompts.authorId))
+    .leftJoin(week, eq(week.promptId, s.prompts.id))
+    .where(and(...conds))
+    .orderBy(desc(score), desc(s.prompts.publishedAt), desc(s.prompts.id))
+    .limit(q.limit + 1);
+  const page = rows.slice(0, q.limit);
+  const last = page[page.length - 1];
+  return {
+    items: (await buildCards(db, storage, page as CardRow[], viewer?.id)).map(publicCard),
     nextCursor:
-      more && last
-        ? encodeCursor(q.tab === "top-week" ? [last.score, last.cTs, last.id] : [last.cTs, last.id])
-        : null,
+      rows.length > q.limit && last ? encodeCursor([last.scoreText, last.cTs, last.id]) : null,
   };
 }
 
@@ -239,6 +282,8 @@ export interface Detail extends Card {
   skills: SkillChip[];
   tags: string[];
   remixOf?: Card;
+  /** No translation yet, but POST /prompts/:id/translation can make one. */
+  canTranslate: boolean;
   remixChain: Card[];
   related: Card[];
   creditEarned?: number;
@@ -253,6 +298,47 @@ export function canSee(p: PromptRow, viewer: SessionUser | null) {
   if (p.deletedAt) return false;
   if (p.status === "published") return true;
   return !!viewer && (viewer.id === p.authorId || viewer.role === "admin");
+}
+
+const RELATED = 6;
+
+/**
+ * Prompts like this one (MON-128): those that share its skills, tags or model, the most in common
+ * first. A skill says more than a tag, and a tag more than the model. When too few share anything,
+ * popular prompts of the same kind fill the grid.
+ */
+function relatedIds(db: Db, p: Pick<PromptRow, "id" | "kind" | "model">) {
+  const mineTags = db
+    .select({ id: s.promptTags.tagId })
+    .from(s.promptTags)
+    .where(eq(s.promptTags.promptId, p.id));
+  const mineSkills = db
+    .select({ id: s.promptSkills.skillId })
+    .from(s.promptSkills)
+    .where(eq(s.promptSkills.promptId, p.id));
+  const byTag = db
+    .select({ id: s.promptTags.promptId, n: count().as("tags") })
+    .from(s.promptTags)
+    .where(inArray(s.promptTags.tagId, mineTags))
+    .groupBy(s.promptTags.promptId)
+    .as("by_tag");
+  const bySkill = db
+    .select({ id: s.promptSkills.promptId, n: count().as("skills") })
+    .from(s.promptSkills)
+    .where(inArray(s.promptSkills.skillId, mineSkills))
+    .groupBy(s.promptSkills.promptId)
+    .as("by_skill");
+  const sameModel = eq(s.prompts.model, p.model);
+  const inCommon = sql<number>`coalesce(${bySkill.n}, 0) * 3 + coalesce(${byTag.n}, 0) * 2 + (${sameModel})::int`;
+  const sameKind = eq(s.prompts.kind, p.kind);
+  return db
+    .select({ id: s.prompts.id })
+    .from(s.prompts)
+    .leftJoin(byTag, eq(byTag.id, s.prompts.id))
+    .leftJoin(bySkill, eq(bySkill.id, s.prompts.id))
+    .where(and(isPublic(), ne(s.prompts.id, p.id), or(sameKind, sql`${inCommon} > 0`)))
+    .orderBy(desc(inCommon), desc(sameKind), desc(s.prompts.likeCount), desc(s.prompts.id))
+    .limit(RELATED);
 }
 
 export async function detail(
@@ -293,12 +379,7 @@ export async function detail(
       .where(and(eq(s.prompts.remixOf, p.id), isPublic()))
       .orderBy(asc(s.prompts.publishedAt))
       .limit(10),
-    db
-      .select({ id: s.prompts.id })
-      .from(s.prompts)
-      .where(and(isPublic(), eq(s.prompts.kind, p.kind), ne(s.prompts.id, p.id)))
-      .orderBy(desc(s.prompts.likeCount), desc(s.prompts.id))
-      .limit(6),
+    relatedIds(db, p),
     trialSummary(db, p.id, viewerId),
   ]);
   // Ancestors, nearest first, at most 10 steps.
@@ -332,7 +413,7 @@ export async function detail(
         ).map((u) => [u.key, u.size] as const)
       : [],
   );
-  const other: PromptLang = p.lang === "vi" ? "en" : "vi";
+  const other = otherLang(p.lang);
   const translated = p.translations[other]?.prompt;
   const params = Object.fromEntries(
     Object.entries(p.params).filter(
@@ -344,6 +425,7 @@ export async function detail(
     promptText: p.promptText,
     ...(p.negativePrompt ? { negativePrompt: p.negativePrompt } : {}),
     ...(translated ? { translation: { lang: other, text: translated } } : {}),
+    canTranslate: !translated && canTranslate(deps, p),
     params,
     ...(p.seed != null ? { seed: p.seed } : {}),
     copyCount: p.copyCount,
@@ -1001,6 +1083,13 @@ export async function updatePrompt(
         ...(input.negativePrompt !== undefined ? { negativePrompt: input.negativePrompt } : {}),
         ...(input.lang ? { lang: input.lang } : {}),
         purpose,
+        // A translation of the old text would now say something else.
+        ...((input.promptText !== undefined && input.promptText !== p.promptText) ||
+        // Seed prompts have a translated title.
+        (input.title !== undefined && input.title !== p.title) ||
+        (input.lang && input.lang !== p.lang)
+          ? { translations: {} }
+          : {}),
         ...(input.needs !== undefined || needsStale
           ? {
               needs:

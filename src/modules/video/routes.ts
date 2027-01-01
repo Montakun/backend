@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { body, noStore, requireUser, uuidParam } from "../../http/helpers";
 import { ApiError, type AppEnv } from "../../http/types";
-import { generateSchema, getJob, jobReported, startJob } from "./jobs";
+import { generateSchema, getJob, jobReported, newClipProvider, startJob } from "./jobs";
 import type { VideoProvider } from "./providers";
 import { quotaToday } from "./quota";
 
@@ -11,7 +11,7 @@ export const generateRoutes = new Hono<AppEnv>()
     const user = requireUser(c);
     noStore(c);
     const deps = c.get("deps");
-    const provider = await deps.videoProviders.default().catch(() => null);
+    const provider = await newClipProvider(deps).catch(() => null);
     return c.json({
       quota: await quotaToday(deps, user),
       /** Show the first-frame picker only when the current model can use it. */
