@@ -38,13 +38,21 @@ export async function toggleLike(
       if (removed[0]!.weight) await addValidLikeScore(db, promptId, -removed[0]!.weight);
       return { liked: false, likeCount: await bumpCounter(db, promptId, "likeCount", -1) };
     }
-    await db.insert(s.likes).values({
-      userId: viewer.id,
-      promptId,
-      dwellMs: Math.round(dwellMs),
-      createdAt: deps.now(),
-    });
-    return { liked: true, likeCount: await bumpCounter(db, promptId, "likeCount", 1) };
+    const added = await db
+      .insert(s.likes)
+      .values({
+        userId: viewer.id,
+        promptId,
+        dwellMs: Math.round(dwellMs),
+        createdAt: deps.now(),
+      })
+      .onConflictDoNothing()
+      .returning({ id: s.likes.promptId });
+    return {
+      liked: true,
+      // 0: a double click, and its twin has counted it already.
+      likeCount: await bumpCounter(db, promptId, "likeCount", added.length),
+    };
   });
 }
 
@@ -60,8 +68,12 @@ export async function toggleSave(deps: AppDeps, viewer: SessionUser, promptId: s
       await bumpCounter(db, promptId, "saveCount", -1);
       return { saved: false };
     }
-    await db.insert(s.saves).values({ userId: viewer.id, promptId, createdAt: deps.now() });
-    await bumpCounter(db, promptId, "saveCount", 1);
+    const added = await db
+      .insert(s.saves)
+      .values({ userId: viewer.id, promptId, createdAt: deps.now() })
+      .onConflictDoNothing()
+      .returning({ id: s.saves.promptId });
+    if (added.length) await bumpCounter(db, promptId, "saveCount", 1);
     return { saved: true };
   });
 }
@@ -201,9 +213,12 @@ export async function toggleFollow(deps: AppDeps, viewer: SessionUser, handle: s
       .where(and(eq(s.follows.followerId, viewer.id), eq(s.follows.followeeId, target.id)))
       .returning({ id: s.follows.followeeId });
     if (removed.length) return false;
-    await db
+    const added = await db
       .insert(s.follows)
-      .values({ followerId: viewer.id, followeeId: target.id, createdAt: deps.now() });
+      .values({ followerId: viewer.id, followeeId: target.id, createdAt: deps.now() })
+      .onConflictDoNothing()
+      .returning({ id: s.follows.followeeId });
+    if (!added.length) return true;
     await notify(db, { userId: target.id, type: "follow", actorId: viewer.id, at: deps.now() });
     return true;
   });

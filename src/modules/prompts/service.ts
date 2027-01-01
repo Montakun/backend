@@ -115,8 +115,8 @@ export function filterConds(q: FeedQuery): SQL[] {
       ),
     );
   if (q.q) {
-    const cond = searchCond(q.q);
-    if (cond) conds.push(cond);
+    // Only signs or emoji: nothing matches, rather than everything.
+    conds.push(searchCond(q.q) ?? sql`false`);
   }
   return conds;
 }
