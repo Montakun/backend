@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { rowsOf, schema as s } from "../../db";
 import { ApiError, type AppDeps, type SessionUser } from "../../http/types";
@@ -525,9 +525,9 @@ export const promptDoc = (r: {
   model: string;
   tags: string[];
   text: string;
-}) => `${r.title}\n${r.kind} · ${r.model} · ${r.tags.join(", ")}\n${r.text.slice(0, 1500)}`;
+}) => `${r.title}\n${r.kind} · ${r.model} · ${r.tags.join(", ")}\n${r.text.slice(0, DOC_CHARS)}`;
 export const skillDoc = (r: { name: string; kind: string; description: string | null }) =>
-  `${r.name}\n${r.kind}\n${(r.description ?? "").slice(0, 1500)}`;
+  `${r.name}\n${r.kind}\n${(r.description ?? "").slice(0, DOC_CHARS)}`;
 
 /** Items per call to the embedding model. */
 const EMBED_BATCH = 200;
@@ -554,9 +554,27 @@ export async function indexEmbeddings(
   return { job: "embed", processed, details: { model: deps.ai.embed.model } };
 }
 
-/** Embeds at most `limit` waiting items and says how many it did. */
+/** Characters of a prompt or a skill description that are embedded. */
+const DOC_CHARS = 1500;
+/** sha256() of `doc` in the database, to compare with `content_hash`. */
+const dbHash = (doc: SQL) => sql`encode(sha256(convert_to(${doc}, 'UTF8')), 'hex')`;
+
+/**
+ * Embeds at most `limit` waiting items and says how many it did.
+ *
+ * The database compares the hashes itself, so only waiting items leave it, and only the part of
+ * their text that is embedded. Reading the newest 400 full texts on every import, some 60 times a
+ * day, sent about 3 MB each time: most of the monthly allowance of Supabase Free. `promptSql` and
+ * `skillSql` must build the same text as promptDoc and skillDoc. They count characters where
+ * JavaScript counts UTF-16 units, so a text with emoji can come back unchanged: the filter below
+ * drops it.
+ */
 async function embedBatch(deps: AppDeps, limit: number): Promise<number> {
   const model = deps.ai.embed.model;
+  const promptSql = sql`p.title || E'\\n' || p.kind::text || ' · ' || p.model || ' · '
+    || coalesce(array_to_string(tg.tags, ', '), '') || E'\\n' || left(p.prompt_text, ${DOC_CHARS}::int)`;
+  const skillSql = sql`sk.name || E'\\n' || sk.kind::text || E'\\n'
+    || left(coalesce(sk.description, ''), ${DOC_CHARS}::int)`;
   const prompts = await rowsOf<{
     id: string;
     title: string;
@@ -567,13 +585,14 @@ async function embedBatch(deps: AppDeps, limit: number): Promise<number> {
     hash: string | null;
   }>(
     deps.db,
-    sql`select p.id, p.title, p.kind::text as kind, p.model, p.prompt_text as text,
-        (select array_agg(t.name order by t.name) from prompt_tags pt join tags t on t.id = pt.tag_id
-          where pt.prompt_id = p.id) as tags,
-        e.content_hash as hash
+    sql`select p.id, p.title, p.kind::text as kind, p.model,
+        left(p.prompt_text, ${DOC_CHARS}::int) as text, tg.tags, e.content_hash as hash
       from prompts p
+      left join lateral (select array_agg(t.name order by t.name) as tags
+        from prompt_tags pt join tags t on t.id = pt.tag_id where pt.prompt_id = p.id) tg on true
       left join embeddings e on e.subject = 'prompt' and e.subject_id = p.id and e.model = ${model}
       where p.status = 'published' and p.deleted_at is null
+        and e.content_hash is distinct from ${dbHash(promptSql)}
       order by e.content_hash is not null, p.published_at desc
       limit ${limit * 2}`,
   );
@@ -585,10 +604,11 @@ async function embedBatch(deps: AppDeps, limit: number): Promise<number> {
     hash: string | null;
   }>(
     deps.db,
-    sql`select sk.id, sk.name, sk.kind::text as kind, sk.description, e.content_hash as hash
+    sql`select sk.id, sk.name, sk.kind::text as kind,
+        left(sk.description, ${DOC_CHARS}::int) as description, e.content_hash as hash
       from skills sk
       left join embeddings e on e.subject = 'skill' and e.subject_id = sk.id and e.model = ${model}
-      where ${skillInUse}
+      where ${skillInUse} and e.content_hash is distinct from ${dbHash(skillSql)}
       order by e.content_hash is not null, sk.created_at desc
       limit ${limit * 2}`,
   );

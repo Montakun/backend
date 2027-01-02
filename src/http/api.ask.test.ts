@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, type SQL } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { schema as s } from "../db";
 import {
@@ -95,6 +95,38 @@ describe("ask · retrieval", () => {
     expect(new Set(rows.map((r) => r.subject))).toEqual(new Set(["prompt", "skill"]));
     const again = await t.call("POST", "/internal/cron/embed");
     expect(again.json.processed).toBe(0);
+  });
+
+  it("reads no text again once everything is indexed, tags, accents and long texts included", async () => {
+    const [p] = await t.db
+      .select()
+      .from(s.prompts)
+      .where(eq(s.prompts.status, "published"))
+      .limit(1);
+    await t.db
+      .update(s.prompts)
+      .set({ title: "Phở bò\\n 'đặc biệt'", promptText: "Nước dùng trong. ".repeat(300) })
+      .where(eq(s.prompts.id, p!.id));
+    let rows = 0;
+    const execute = async (q: SQL) => {
+      const r = await t.db.execute(q);
+      rows += (r as unknown as { rows: unknown[] }).rows.length;
+      return r;
+    };
+    const db = new Proxy(t.db, {
+      get: (o, k) => (k === "execute" ? execute : Reflect.get(o, k, o)),
+    });
+    const deps = { db, ai, now: () => TEST_NOW } as AppDeps;
+    expect((await indexEmbeddings(deps)).processed).toBe(1);
+    expect(rows).toBe(1);
+    rows = 0;
+    expect((await indexEmbeddings(deps)).processed).toBe(0);
+    expect(rows).toBe(0);
+    await t.db
+      .update(s.prompts)
+      .set({ title: p!.title, promptText: p!.promptText })
+      .where(eq(s.prompts.id, p!.id));
+    await indexEmbeddings(deps);
   });
 
   it("works through everything that is waiting, not only the first batch", async () => {

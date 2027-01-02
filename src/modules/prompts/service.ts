@@ -4,6 +4,7 @@ import {
   count,
   desc,
   eq,
+  getTableColumns,
   gte,
   inArray,
   isNull,
@@ -291,7 +292,9 @@ export interface Detail extends Card {
   trials: TrialSummary;
 }
 
-type PromptRow = typeof s.prompts.$inferSelect;
+type PromptRow = Omit<typeof s.prompts.$inferSelect, "searchTsv">;
+/** The search index of a prompt is as long as its text, and no page shows it: it stays behind. */
+const { searchTsv: _searchTsv, ...promptColumns } = getTableColumns(s.prompts);
 
 /** Can this viewer see this prompt? Authors see their own drafts; admins see everything. */
 export function canSee(p: PromptRow, viewer: SessionUser | null) {
@@ -348,7 +351,7 @@ export async function detail(
 ): Promise<Detail | null> {
   const { db, storage } = deps;
   const [p] = await db
-    .select()
+    .select(promptColumns)
     .from(s.prompts)
     .where("slug" in by ? eq(s.prompts.slug, by.slug) : eq(s.prompts.id, by.id))
     .limit(1);
