@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import { backendEnv } from "../env";
 import { createTestApi, type TestApi } from "../test/api";
 import { errorWindow } from "./error-window";
 
@@ -116,6 +117,11 @@ describe("GET /health", () => {
     expect(plain.json).toMatchObject({ ok: true, host: "local", errors10m: 0 });
     expect(plain.json).not.toHaveProperty("dbOk");
     expect((await t.get("/health?deep=1")).json).toMatchObject({ ok: true, dbOk: true });
+  });
+
+  it("names the PC, and a hosting service before it", () => {
+    expect(backendEnv({ MONTAKUN_PC: "1" }).host).toBe("pc");
+    expect(backendEnv({ MONTAKUN_PC: "1", RENDER: "true" }).host).toBe("render");
   });
 
   it("answers 503 when the database is gone", async () => {

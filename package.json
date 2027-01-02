@@ -8,7 +8,7 @@
     "dev": "tsx watch src/standalone.ts",
     "start": "tsx src/standalone.ts",
     "start:prod": "node dist/server.js",
-    "build": "esbuild src/index.ts src/standalone.ts src/db/cli.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outdir=dist --entry-names=[name] && mv dist/standalone.js dist/server.js",
+    "build": "esbuild index=src/index.ts server=src/standalone.ts cli=src/db/cli.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outdir=dist",
     "lint": "eslint .",
     "typecheck": "tsc",
     "test": "vitest run",
