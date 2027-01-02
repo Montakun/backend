@@ -26,6 +26,8 @@ const schema = z
     RENDER: optionalString,
     /** Set by Fly.io on every Machine: the app name. */
     FLY_APP_NAME: optionalString,
+    /** Set to "1" by deploy/windows on the PC that runs the backend. */
+    MONTAKUN_PC: flag,
     /**
      * Trust X-Forwarded-For / X-Real-IP for the client IP (rate limits, Turnstile).
      * Default: on behind Vercel or Fly.io, off otherwise (the socket address is used).
@@ -174,7 +176,9 @@ const schema = z
         ? ("fly" as const)
         : env.RENDER
           ? ("render" as const)
-          : ("local" as const),
+          : env.MONTAKUN_PC
+            ? ("pc" as const)
+            : ("local" as const),
       publishVerify:
         env.PUBLISH_VERIFY === "1" ||
         (env.PUBLISH_VERIFY === "auto" && env.AI_PROVIDER === "cloudflare"),
